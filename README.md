@@ -11,7 +11,7 @@ Tools for managing your Telegram account, controlled from your own Telegram bot,
 
 | Module | What it does |
 |---|---|
-| **User tracker** | Records when chosen people go online and offline. `/add @someone`, `/report`, and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
+| **User tracker** | Records when chosen people go online and offline. `/add @someone` in the bot (or add them on the dashboard), and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
 | **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
 
 **Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
@@ -167,31 +167,21 @@ Render's free tier **sleeps after 15 minutes without visits**, and while it slee
 
 ## 6. Start tracking
 
-Send these to your bot (it only answers you - the account you logged in with):
+The bot has just four commands (it only answers you - the account you logged in with):
 
 | Command | What it does |
 |---|---|
-| `/add @username` or `/add +6591234567` | Start tracking someone |
-| `/remove @username` | Stop tracking |
 | `/list` | Who you're tracking |
-| `/report` | Report for everyone, last 24h |
-| `/report 72` | Report for everyone, last 72h |
-| `/report @username 48` | Report for one person, last 48h |
-| `/analyse` | Pick one of your recent chats to analyse (see [Analyse a chat](#analyse-a-chat)) |
-| `/analyse family` | Search your chats by name |
+| `/add @username` or `/add +6591234567` | Start tracking someone |
+| `/analyse` | Pick one of your recent chats and a period to analyse (`/analyse family` searches by name) |
 | `/dashboard` | Button that opens the web dashboard |
-| `/help` | All commands |
 
-Example `/report`:
-```
-@alice - 🟢 online now
-  Online 1h 30m in last 24h, 2 sessions
-```
+**Everything else is on the dashboard** - it works on your phone too:
 
-**The dashboard** shows, for 24h / 3 days / 7 days:
-- a timeline of when each person was online (hover for times)
-- a summary: online now / last seen, total time online, sessions, average and longest session
-- every session: from, to, and how long - filterable by person
+| Tab | What you can do |
+|---|---|
+| **User tracker** | Add and remove people · for 24h / 3 days / 7 days: a timeline of when each person was online, a summary (online now / last seen, time online, sessions, average and longest session), and every session from / to / duration |
+| **Chat analysis** | **＋ Analyse a chat** (pick a chat and a period) or **Import** an export · switch between saved reports · **Delete** one · and on each report: 📊 Stats, ✨ AI insight, 💬 Ask AI ([details](#analyse-a-chat)) |
 
 ### Someone not showing up?
 
@@ -203,8 +193,8 @@ Nobody can see the status of people who hide it - that's Telegram's rule, not th
 
 ### Analyse a chat
 
-1. Send `/analyse` to your bot → tap a chat → pick a period (7 days, 30 days, 1 year, all time)
-2. The bot reads the messages from your account, replies with a short summary and an **Open full report** button
+1. On the dashboard's **Chat analysis** tab click **＋ Analyse a chat** → pick a chat (search by name) → pick a period (7 days, 30 days, 1 year, all time) → **Analyse**. Or send `/analyse` to your bot and tap a chat and a period.
+2. It reads the messages from your account and opens the report (the bot replies with a short summary and an **Open full report** button)
 3. The report is saved on the dashboard's **Chat analysis** tab until you delete it there. Analysing the same chat again replaces it.
 
 **Import a chat export instead** - useful for chats you've left, or exports someone sent you:
