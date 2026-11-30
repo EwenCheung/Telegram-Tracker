@@ -73,8 +73,11 @@ class App:
         """Password-protected HTML page served from `file`. It becomes a tab on the dashboard."""
         self.web.add_page(path, title, file)
 
-    def api(self, path: str, fn: Callable[[dict], object], method: str = 'GET'):
-        """Password-protected JSON endpoint: fn(query params) -> JSON-serialisable value. method: GET or DELETE."""
+    def api(self, path: str, fn: Callable, method: str = 'GET'):
+        """Password-protected JSON endpoint returning fn's JSON-serialisable value. fn may be async.
+
+        GET / DELETE: fn(query params). POST: fn(query params, body bytes) - the body must be JSON, at most 25 MB.
+        """
         self.web.add_api(path, fn, method)
 
     def dashboard_link(self, path: str = '/') -> Optional[str]:

@@ -5,7 +5,8 @@ import json
 import base64
 import asyncio
 import binascii
-from typing import Callable, Dict, Optional, Tuple
+import inspect
+from typing import Awaitable, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit, parse_qsl
 
 
@@ -14,6 +15,7 @@ def _response(status: str, body: bytes, content_type='text/plain; charset=utf-8'
             f'Cache-Control: no-store\r\nConnection: close\r\n').encode() + extra + b'\r\n' + body
 
 
+MAX_UPLOAD_MB = 25  # ponytail: a JSON file this size takes ~10x the memory to parse; Render free has 512 MB
 SHELL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard.html')
 
 
@@ -37,11 +39,14 @@ class WebServer:
     def add_page(self, path: str, title: str, file: str):
         self._pages[path] = (title, file)
 
-    def add_api(self, path: str, fn: Callable[[dict], object], method: str = 'GET'):
-        # Only GET and DELETE: a cross-site form can't send DELETE, and a cross-site fetch() of it needs a CORS
-        # preflight this server never approves - so the browser's saved password can't be abused from other sites.
-        if method not in ('GET', 'DELETE'):
-            raise ValueError('API method must be GET or DELETE')
+    def add_api(self, path: str, fn: Callable, method: str = 'GET'):
+        """fn(query) for GET/DELETE, fn(query, body) for POST; may be async. Returns a JSON-serialisable value.
+
+        Safe from other websites using the browser's saved password: a cross-site form can't send DELETE or a JSON
+        body, and a cross-site fetch() of either needs a CORS preflight this server never approves.
+        """
+        if method not in ('GET', 'DELETE', 'POST'):
+            raise ValueError('API method must be GET, DELETE or POST')
         self._apis[(method, path)] = fn
 
     @property
@@ -56,8 +61,8 @@ class WebServer:
             return False
         return scheme.lower() == 'basic' and hmac.compare_digest(password, self.password)
 
-    def handle(self, request: bytes) -> bytes:
-        """Raw HTTP request head -> raw HTTP response."""
+    async def handle(self, request: bytes, read_body: Optional[Callable[[int], Awaitable[bytes]]] = None) -> bytes:
+        """Raw HTTP request head -> raw HTTP response. read_body(n) reads a POST body, only once logged in."""
         lines = request.decode('latin-1').split('\r\n')
         try:
             method, target, _ = lines[0].split(' ', 2)
@@ -79,8 +84,20 @@ class WebServer:
                              extra=b'WWW-Authenticate: Basic realm="Telegram Manager"\r\n')
 
         if api:
-            body = json.dumps(api(dict(parse_qsl(url.query)))).encode()
-            return _response('200 OK', body, 'application/json')
+            query = dict(parse_qsl(url.query))
+            if method == 'POST':
+                if not headers.get('content-type', '').startswith('application/json'):
+                    return _response('415 Unsupported Media Type', b'send JSON (Content-Type: application/json)')
+                size = headers.get('content-length', '')
+                length = int(size) if size.isdigit() else 0
+                if length > MAX_UPLOAD_MB * 2 ** 20:
+                    return _response('413 Payload Too Large', f'over {MAX_UPLOAD_MB} MB'.encode())
+                result = api(query, await read_body(length) if read_body and length else b'')
+            else:
+                result = api(query)
+            if inspect.isawaitable(result):
+                result = await result
+            return _response('200 OK', json.dumps(result).encode(), 'application/json')
         if path in self._pages:
             with open(self._pages[path][1], 'rb') as f:
                 return _response('200 OK', f.read(), 'text/html; charset=utf-8')
@@ -100,10 +117,14 @@ class WebServer:
         async def serve(reader, writer):
             try:
                 request = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), timeout=10)
-                writer.write(self.handle(request))
+                read_body = lambda n: asyncio.wait_for(reader.readexactly(n), timeout=300)  # noqa: E731
+                writer.write(await self.handle(request, read_body))
                 await writer.drain()
             except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
                 pass
+            except Exception as e:  # a module's API failed: answer instead of dropping the connection
+                print(f'web: {e!r}', flush=True)
+                writer.write(_response('500 Internal Server Error', b'server error'))
             finally:
                 writer.close()
 
