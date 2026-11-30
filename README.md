@@ -244,7 +244,7 @@ Which model? Tested on SoCLaaS: `qwen3.8:27b` gives the sharpest insight but thi
 ## Good to know
 
 - **Free Postgres expires after 30 days** on Render (deleted 14 days later, with its data). Before then, upgrade it in Render, or create a new free Postgres and update `DATABASE_URL` - or use another free Postgres such as [Supabase](https://supabase.com) by setting `DATABASE_URL` to its connection string.
-- **Updates deploy automatically**: every push to GitHub redeploys on Render.
+- **Updates deploy automatically** if Render deploys from your own repo or fork: every push to it redeploys on Render.
 - **Something wrong?** Check the *Logs* tab of your service in Render.
 - **Changing the Telegram account**: delete `status-collector.session`, run step 2 again with the new account, then update `SESSION_STRING` in Render.
 
