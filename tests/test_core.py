@@ -75,6 +75,22 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status(call(self.web, head('application/json', 8, 'wrong'), b'{"a": 1}')), 401)
 
 
+    def test_streamed_api(self):
+        async def events(query, body):
+            yield {'n': 1}
+            yield {'n': 2}
+        self.web.add_api('/m/stream', events, method='POST')
+        head = request('/m/stream', 's3cret').replace(b'GET', b'POST', 1).replace(
+            b'\r\n\r\n', b'\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n')
+
+        async def collect():
+            response = await self.web.handle(head, lambda n: asyncio.sleep(0, b'{}'))
+            return b''.join([chunk async for chunk in response])
+        raw = asyncio.run(collect())
+        self.assertIn(b'application/x-ndjson', raw)
+        self.assertEqual(raw.split(b'\r\n\r\n', 1)[1], b'{"n": 1}\n{"n": 2}\n')
+
+
 class AppTest(unittest.TestCase):
 
     def test_modules_plug_in(self):
