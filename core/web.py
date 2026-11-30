@@ -1,11 +1,13 @@
-"""Tiny HTTP server: open /health for uptime pings; password-protected dashboard (one tab per module page) and JSON APIs."""
+"""Tiny HTTP server: open /health for uptime pings; password-protected dashboard (one tab per module page) and JSON APIs.
+
+Login is a password-only form at /login; it sets a cookie that stays valid until DASHBOARD_PASSWORD changes."""
 import os
 import hmac
+from hashlib import sha256
 import json
-import base64
 import asyncio
-import binascii
 import inspect
+from http.cookies import CookieError, SimpleCookie
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit, parse_qsl
 
@@ -17,6 +19,8 @@ def _response(status: str, body: bytes, content_type='text/plain; charset=utf-8'
 
 MAX_UPLOAD_MB = 25  # ponytail: a JSON file this size takes ~10x the memory to parse; Render free has 512 MB
 SHELL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard.html')
+LOGIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'login.html')
+COOKIE = 'session'
 
 
 def public_url() -> Optional[str]:
@@ -43,8 +47,8 @@ class WebServer:
         """fn(query) for GET/DELETE, fn(query, body) for POST. Returns a JSON-serialisable value, or is async, or is an
         async generator - then each yielded value is streamed as one JSON line (NDJSON) as soon as it's ready.
 
-        Safe from other websites using the browser's saved password: a cross-site form can't send DELETE or a JSON
-        body, and a cross-site fetch() of either needs a CORS preflight this server never approves.
+        Safe from other websites: the login cookie is SameSite=Lax, so cross-site POST, DELETE and fetch() requests
+        arrive without it. GET APIs must only read.
         """
         if method not in ('GET', 'DELETE', 'POST'):
             raise ValueError('API method must be GET, DELETE or POST')
@@ -54,13 +58,35 @@ class WebServer:
     def enabled(self) -> bool:
         return bool(self.password and self._pages)
 
+    def session_token(self) -> str:
+        """Cookie value: derived from the password, so changing DASHBOARD_PASSWORD logs everyone out."""
+        return hmac.new(self.password.encode(), b'dashboard-session', sha256).hexdigest()
+
     def _authorized(self, headers: dict) -> bool:
         try:
-            scheme, value = headers.get('authorization', '').split(' ', 1)
-            password = base64.b64decode(value).decode().split(':', 1)[1]
-        except (ValueError, IndexError, binascii.Error, UnicodeDecodeError):
+            morsel = SimpleCookie(headers.get('cookie', '')).get(COOKIE)
+        except CookieError:
             return False
-        return scheme.lower() == 'basic' and hmac.compare_digest(password, self.password)
+        return bool(morsel) and hmac.compare_digest(morsel.value, self.session_token())
+
+    async def _login(self, headers: dict, read_body) -> bytes:
+        """POST /login with the form's password: set the cookie and go to the dashboard, or show the form again."""
+        size = headers.get('content-length', '')
+        length = int(size) if size.isdigit() and int(size) <= 4096 else 0
+        body = (await read_body(length)).decode(errors='replace') if read_body and length else ''
+        password = dict(parse_qsl(body)).get('password', '')
+        if not hmac.compare_digest(password.encode(), self.password.encode()):
+            await asyncio.sleep(1)  # ponytail: slows guessing per request; add a lockout if it's ever exposed widely
+            return self._login_page('Wrong password.')
+        secure = '; Secure' if headers.get('x-forwarded-proto') == 'https' else ''
+        cookie = f'Set-Cookie: {COOKIE}={self.session_token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{secure}\r\n'
+        return _response('303 See Other', b'', extra=cookie.encode() + b'Location: /\r\n')
+
+    @staticmethod
+    def _login_page(error: str = '') -> bytes:
+        with open(LOGIN, encoding='utf-8') as f:
+            page = f.read().replace('__ERROR__', error)
+        return _response('200 OK', page.encode(), 'text/html; charset=utf-8')
 
     async def handle(self, request: bytes, read_body: Optional[Callable[[int], Awaitable[bytes]]] = None):
         """Raw HTTP request head -> raw HTTP response (bytes, or an async iterator of bytes when streaming).
@@ -78,14 +104,17 @@ class WebServer:
 
         if path == '/health':
             return _response('200 OK', b'ok')
+        if path == '/login' and method in ('GET', 'POST'):
+            if not self.password:
+                return _response('403 Forbidden', b'Set DASHBOARD_PASSWORD to enable the dashboard')
+            return await self._login(headers, read_body) if method == 'POST' else self._login_page()
         api = self._apis.get((method, path))
         if api is None and not (method == 'GET' and (path == '/' or path in self._pages)):
             return _response('404 Not Found', b'not found')
         if not self.password:
             return _response('403 Forbidden', b'Set DASHBOARD_PASSWORD to enable the dashboard')
         if not self._authorized(headers):
-            return _response('401 Unauthorized', b'login required',
-                             extra=b'WWW-Authenticate: Basic realm="Telegram Manager"\r\n')
+            return _response('401 Unauthorized', b'login required') if api else self._login_page()
 
         if api:
             query = dict(parse_qsl(url.query))

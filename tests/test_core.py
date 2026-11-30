@@ -1,6 +1,5 @@
 """Run: python -m unittest"""
 import asyncio
-import base64
 import json
 import os
 import unittest
@@ -10,8 +9,16 @@ from core.web import WebServer
 
 
 def request(path, password=None):
-    auth = f'Authorization: Basic {base64.b64encode(f"u:{password}".encode()).decode()}\r\n' if password else ''
+    """GET with the login cookie a browser gets after logging in with this password."""
+    auth = f'Cookie: theme=dark; session={WebServer(password).session_token()}\r\n' if password else ''
     return f'GET {path} HTTP/1.1\r\nHost: x\r\n{auth}\r\n'.encode()
+
+
+def login(web, password: str, proto='') -> bytes:
+    body = f'password={password}'.encode()
+    head = (f'POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n'
+            f'Content-Length: {len(body)}\r\n{proto}\r\n').encode()
+    return call(web, head, body)
 
 
 def call(web, raw: bytes, body: bytes = b'') -> bytes:
@@ -36,10 +43,27 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status(call(self.web, request('/health'))), 200)
 
     def test_pages_need_the_password(self):
-        self.assertEqual(status(call(self.web, request('/m/'))), 401)
-        self.assertEqual(status(call(self.web, request('/m/', 'wrong'))), 401)
-        self.assertEqual(status(call(self.web, request('/m/', 's3cret'))), 200)
+        for anonymous in (request('/m/'), request('/m/', 'wrong'), request('/')):
+            page = call(self.web, anonymous)
+            self.assertIn(b'action="/login"', page)  # the password-only login form, no username
+            self.assertNotIn(b'WWW-Authenticate', page)
+        self.assertEqual(status(call(self.web, request('/m/api'))), 401)
+        self.assertEqual(status(call(self.web, request('/m/api', 'wrong'))), 401)
+        self.assertIn(b'Run: python -m unittest', call(self.web, request('/m/', 's3cret')))  # the page itself
         self.assertEqual(status(call(WebServer(None), request('/'))), 403)
+        self.assertEqual(status(call(WebServer(None), request('/login'))), 403)
+
+    def test_login_sets_the_cookie(self):
+        with mock.patch('core.web.asyncio.sleep', mock.AsyncMock()):
+            wrong = login(self.web, 'nope')
+        self.assertIn(b'Wrong password.', wrong)
+        self.assertNotIn(b'Set-Cookie', wrong)
+        ok = login(self.web, 's3cret')
+        self.assertEqual(status(ok), 303)
+        self.assertIn(f'session={self.web.session_token()}; Path=/; HttpOnly; SameSite=Lax'.encode(), ok)
+        self.assertNotIn(b'Secure', ok)  # localhost is plain http
+        self.assertIn(b'; Secure', login(self.web, 's3cret', 'X-Forwarded-Proto: https\r\n'))
+        self.assertNotEqual(WebServer('other').session_token(), self.web.session_token())  # new password logs out
 
     def test_api_and_routing(self):
         body = call(self.web, request('/m/api?hours=5', 's3cret')).split(b'\r\n\r\n', 1)[1]

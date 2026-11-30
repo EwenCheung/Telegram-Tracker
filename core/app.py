@@ -139,7 +139,7 @@ class App:
         if not url or not self.web.enabled:
             await event.reply('Dashboard is off. Set PORT and DASHBOARD_PASSWORD (on Render: only DASHBOARD_PASSWORD).')
         elif link:
-            await event.reply('📊 Your dashboard (log in with any username + your DASHBOARD_PASSWORD)',
+            await event.reply('📊 Your dashboard (log in with your DASHBOARD_PASSWORD)',
                               buttons=Button.url('Open dashboard', link))
         else:  # Telegram rejects buttons to localhost, so send the link as text
             await event.reply(f'📊 Your dashboard: {url}\n(only opens on the computer running the tracker)')
