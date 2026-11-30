@@ -7,12 +7,14 @@ Tools for managing your Telegram account, controlled from your own Telegram bot,
 | Module | What it does |
 |---|---|
 | **user-tracker** | Records when chosen people go online and offline. `/add @someone`, `/report`, and a dashboard with a timeline, summary, and every session (from / to / duration) |
-| **chat-analysis** | `/analyse` any chat (or send an exported `result.json`) for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words, catchphrases, and an optional AI summary |
+| **chat-analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words, catchphrases, and an optional AI summary |
 | *more coming* | see [Adding a module](#adding-a-module) |
 
 Only you can control the bot. All times are Singapore Time (SGT).
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/EwenCheung/Telegram-Tracker)
+
+> Do steps 1 and 2 before clicking this button - Render will ask for values you get there.
 
 **Setup overview** (about 20 minutes, all free):
 
@@ -22,6 +24,8 @@ Only you can control the bot. All times are Singapore Time (SGT).
 4. [Set the dashboard password](#4-set-the-dashboard-password)
 5. [Keep it awake with UptimeRobot](#5-keep-it-awake-with-uptimerobot)
 6. [Start tracking](#6-start-tracking)
+
+Setting it up again (new bot, deleted Render app)? Start with [Starting over](#starting-over).
 
 ---
 
@@ -67,7 +71,9 @@ When asked:
 1. **Phone** → your phone number with country code, e.g. `+6591234567` (not the bot token)
 2. **Code** → the code Telegram sends to your Telegram app (and your 2FA password if you have one)
 
-When you see `Running.` it works. Open your bot in Telegram, send `/start` - it should answer.
+Not asked? You logged in on this computer before - the login is saved in `status-collector.session` and reused. (Delete that file to log in again, e.g. as another account.)
+
+When you see `Running.` it works. Open your bot in Telegram, send `/start` - it should answer with the list of commands.
 
 Press `Ctrl+C` to stop it before deploying.
 
@@ -81,9 +87,13 @@ Press `Ctrl+C` to stop it before deploying.
    ```
    Copy the long text it prints. It is like a password for your Telegram account - don't share it.
 
-2. **Fork this repo** to your GitHub account (or push it to your own repo).
+2. **Have the code in your own GitHub repo** - fork this repo (skip if it's already yours). Render deploys from it, and redeploys on every push.
 
-3. Click **Deploy to Render** at the top of this page (or in [Render](https://dashboard.render.com): *New → Blueprint* → pick your repo).
+3. **Start the Blueprint.** A Blueprint is the `render.yaml` in this repo: it tells Render to create the web service *and* the database for you - you don't create either by hand.
+   - Sign up / log in at [render.com](https://dashboard.render.com) with GitHub, and allow Render to access your repo (if your repo isn't listed later: *Configure GitHub* → grant access to it).
+   - Click **Deploy to Render** at the top of this page - or in Render: **New → Blueprint** → pick your repo → branch `main`.
+   - **Blueprint name**: anything, e.g. `telegram-tracker`.
+   - Render lists what it will create: a web service **telegram-tracker** and a Postgres database **telegram-tracker-db** (both *Free*).
 
 4. Render asks for these values - paste them in:
 
@@ -96,9 +106,15 @@ Press `Ctrl+C` to stop it before deploying.
    | `DASHBOARD_PASSWORD` | make up a strong password (for the web dashboard) |
    | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI summary in chat analysis ([details](#analyse-a-chat)). Leave blank to skip; you can add them later under *Environment* |
 
-5. Click **Apply**. Render creates a free web service + a free Postgres database and starts the app. After a few minutes, the *Logs* tab shows `user-tracker: tracking 0 users` and `Running.`
+   Everything else (`PYTHON_VERSION`, `DB_TYPE`, `DATABASE_URL`) is filled in by the Blueprint - leave it. `DATABASE_URL` is wired to the new database automatically.
 
-Your app URL looks like `https://telegram-tracker-xxxx.onrender.com` (shown at the top of the service page in Render).
+5. Click **Deploy Blueprint** (called **Apply** on some Render screens). Render creates the database first, then builds and starts the app - about 3-5 minutes.
+
+6. **Check it worked**: open the **telegram-tracker** service → **Logs**. You should see `user-tracker: tracking 0 users` and then `Running.` Send `/start` to your bot - it answers.
+
+Your app URL looks like `https://telegram-tracker-xxxx.onrender.com` (shown at the top of the service page in Render). Optional: group the service and database into a project from the Render dashboard (*New → Project*, then move both in) - it changes nothing else.
+
+> **Blueprint failed with a database error?** Render allows only **one free Postgres per workspace**. Delete the old one (*Dashboard → the database → Settings → Delete Database*) and retry - see [Starting over](#starting-over).
 
 > **Don't run `python main.py` on your computer while Render is running.** Using the same Telegram login in two places at once can get it cancelled.
 
@@ -136,6 +152,8 @@ Render's free tier **sleeps after 15 minutes without visits**, and while it slee
    | Monitoring interval | **5 minutes** |
 
 4. **Create monitor**. Within a few minutes it should show **Up**.
+
+> **Already have a monitor from an earlier setup?** A new Render service gets a new URL - edit the monitor's URL instead of creating another.
 
 > **Monitor shows "Down"?** Check the URL ends with `/health`. The main URL (`/`) is the password-protected dashboard, so it answers "403 / 401" to UptimeRobot, which counts as down.
 
@@ -183,7 +201,11 @@ Nobody can see the status of people who hide it - that's Telegram's rule, not th
 2. The bot reads the messages from your account, replies with a short summary and an **Open full report** button
 3. The report is saved on the dashboard's **Chat analysis** tab until you delete it there. Analysing the same chat again replaces it.
 
-**Import instead:** in Telegram Desktop open a chat → ⋮ → *Export chat history* → format **JSON** (media not needed) → send the `result.json` to your bot. Useful for chats you've left or exports someone sent you.
+**Import a chat export instead** - useful for chats you've left, or exports someone sent you:
+1. In Telegram Desktop open the chat → **⋮** → **Export chat history** → untick photos/videos/files → format **Machine-readable JSON** → **Export**
+2. On the dashboard's **Chat analysis** tab click **Import chat** (or drop the file on the page) and pick the `result.json` - or send that file to your bot
+
+Files up to 25 MB (about 80,000 messages).
 
 What the report shows - private chats get the relationship view, groups get rankings:
 
@@ -215,7 +237,23 @@ AI_BASE_URL=https://api.openai.com/v1 # leave out for OpenAI
 - **Free Postgres expires after 30 days** on Render (deleted 14 days later, with its data). Before then, upgrade it in Render, or create a new free Postgres and update `DATABASE_URL` - or use another free Postgres such as [Supabase](https://supabase.com) by setting `DATABASE_URL` to its connection string.
 - **Updates deploy automatically**: every push to GitHub redeploys on Render.
 - **Something wrong?** Check the *Logs* tab of your service in Render.
-- **Changing the Telegram account**: run step 2 again with the new account, then update `SESSION_STRING` in Render.
+- **Changing the Telegram account**: delete `status-collector.session`, run step 2 again with the new account, then update `SESSION_STRING` in Render.
+
+### Starting over
+
+To set everything up again from scratch (e.g. a new bot or a new Render app). This deletes all tracking history and saved analyses.
+
+1. **Render** ([dashboard.render.com](https://dashboard.render.com)) - delete all three, so the new Blueprint can create fresh ones:
+   - the **telegram-tracker** web service: open it → *Settings* → **Delete Web Service**
+   - the **telegram-tracker-db** database: open it → *Settings* → **Delete Database** (only one free Postgres is allowed per workspace)
+   - the old Blueprint: **Blueprints** (left menu) → open it → **Delete Blueprint**
+2. **Old bot** (optional): in [@BotFather](https://t.me/BotFather) send `/deletebot` and pick it. Then `/newbot` for a new token (step 1).
+3. **On your computer**, in the project folder:
+   - delete `bot.session` if it exists - it belongs to the old bot, and would stop the new token from being used
+   - keep `status-collector.session` (your Telegram login) to skip the phone login, or delete it to log in again
+   - put the new `BOT_TOKEN` in `.env`
+4. Follow steps [2](#2-run-it-on-your-computer-once) to [6](#6-start-tracking) again, including a fresh `export_session.py` for `SESSION_STRING`.
+5. Re-add the people to track with `/add`.
 
 ### Dashboard on your computer (optional)
 
@@ -284,7 +322,7 @@ A module is a folder in `modules/` with a `setup(app)` function. Everything it n
 | `button(prefix)` | handle taps on inline buttons made with `Button.inline(text, f'{prefix}:{data}')` |
 | `on_file(fn)` | handle a file the owner sends the bot (ignore files that aren't yours) |
 | `page(path, title, html_file)` | add a password-protected dashboard tab |
-| `api(path, fn, method='GET')` | add a password-protected JSON endpoint: `fn(query) -> dict`; `method='DELETE'` for deletes |
+| `api(path, fn, method='GET')` | add a password-protected JSON endpoint: `fn(query) -> dict` (may be async); `'DELETE'` for deletes; `'POST'` takes a JSON upload: `fn(query, body)` |
 | `dashboard_link(path)` | https link to the dashboard for a Telegram button (or `None`) |
 | `on_startup(fn)` | run an async function after connecting to Telegram |
 | `resolve(who)` | look up a user from `@username`, `+phone` or id |
