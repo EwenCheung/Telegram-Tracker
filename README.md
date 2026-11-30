@@ -4,11 +4,17 @@
 
 Tools for managing your Telegram account, controlled from your own Telegram bot, with a password-protected web dashboard. Built from **modules** - each one adds bot commands and a dashboard tab.
 
+> [!NOTE]
+> **For educational purposes only.** It only uses what Telegram already shows your account: **online status only works for people whose *Last seen & online* privacy setting lets you see it** (e.g. *Everybody*, or *My contacts* when you're their contact) - people who hide it can't be tracked. Chat analysis only covers chats you're already in, or exports you have. See the [Disclaimer](#disclaimer).
+
+## Modules
+
 | Module | What it does |
 |---|---|
-| **user-tracker** | Records when chosen people go online and offline. `/add @someone`, `/report`, and a dashboard with a timeline, summary, and every session (from / to / duration) |
-| **chat-analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words, catchphrases, and an optional AI summary |
-| *more coming* | see [Adding a module](#adding-a-module) |
+| **User tracker** | Records when chosen people go online and offline. `/add @someone`, `/report`, and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
+| **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
+
+**Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
 
 Only you can control the bot. All times are Singapore Time (SGT).
 
@@ -218,7 +224,14 @@ What the report shows - private chats get the relationship view, groups get rank
 | Highlights *(groups)* | most active, night owl, conversation starter, ice breaker, longest streak, fastest replier, quietest lately |
 | Members | every metric per person - click a column to rank by it |
 | Words | most used words, emoji, each person's catchphrases; groups also get who-replies-to-whom and "hot repeats" |
-| AI summary *(optional)* | topics, events, tone and participants - see below |
+| AI summary *(optional)* | topics, events, tone and participants, written right after the analysis |
+
+**With an AI key** each report also gets two more views (tabs above the report):
+
+| View | What it does |
+|---|---|
+| **✨ AI insight** | A blunt, evidence-based read of the chat: what the relationship is, your communication pattern, how interested each side is in the other (0–100, with quotes), who invests more, each person's personality, strengths and weaknesses, green and red flags, conflicts, how it changed over time, and advice for you. Pick which person you are and the language (English / 中文). Saved until you regenerate it; *Copy as text* to keep it elsewhere |
+| **💬 Ask AI** | A chatbot for the chat: "Do they like me? Show evidence", "What did we argue about in March?", "这个群最近在聊什么？". It searches the messages itself (you see each search), then answers with quotes and dates. The conversation is saved; *New chat* starts over |
 
 Up to 50,000 messages per analysis (the most recent), to fit Render's free memory.
 
@@ -228,7 +241,11 @@ AI_API_KEY=sk-...
 AI_MODEL=gpt-4o-mini                  # any model your provider offers
 AI_BASE_URL=https://api.openai.com/v1 # leave out for OpenAI
 ```
-> The AI summary sends the chat's most recent messages (about 24,000 characters) to that provider. Without `AI_API_KEY` nothing leaves your server.
+Which model? Tested on SoCLaaS: `qwen3.8:27b` gives the sharpest insight but thinks for 3-6 minutes; `gpt-oss-120b` takes ~20 seconds and is a bit shallower. Ask AI is fast with both. Any model you use must support tool calling for Ask AI.
+
+> **Privacy:** the AI features send messages to that provider - the summary sends the most recent ~24,000 characters, the insight a ~36,000-character sample across the whole chat, and Ask AI whatever its searches find. Without `AI_API_KEY` nothing leaves your server.
+>
+> To make the insight and Ask AI possible, the analysed messages are **stored (compressed) in your database** with the report. Deleting the analysis deletes them, and its Ask AI conversation. Reports made before this version keep working but need to be analysed again for the AI views.
 
 ---
 
@@ -364,7 +381,11 @@ Rules of thumb:
 
 ## Disclaimer
 
-For personal and educational use. Respect people's privacy and get their consent before tracking their activity. Automating a Telegram account is subject to Telegram's Terms of Service.
+This project is for **educational purposes only**. Use it responsibly, respect other people's privacy, and follow [Telegram's Terms of Service](https://telegram.org/tos).
+
+- It only uses information Telegram already shows your account: the online status of people whose *Last seen & online* privacy setting allows you to see it, and chats you're a member of.
+- AI features send chat messages to the AI provider you configure.
+- The authors take no responsibility for how it's used, or for accounts that Telegram limits.
 
 ## License
 
