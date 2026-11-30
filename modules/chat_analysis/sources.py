@@ -45,7 +45,7 @@ def from_export(data: dict) -> Tuple[str, bool, Optional[int], List[Msg]]:
     """
     if not isinstance(data, dict) or not isinstance(data.get('messages'), list):
         raise ValueError('Not a single-chat export. In Telegram Desktop open the chat → ⋮ → Export chat history, '
-                         'choose JSON, then send me result.json')
+                         'format JSON, and use the result.json it creates')
     msgs = []
     for m in data['messages']:
         if m.get('type') != 'message':

@@ -18,7 +18,7 @@ from . import analysis, sources
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_MESSAGES = 50_000   # ponytail: sized for Render free (512 MB RAM); raise it on a bigger instance
-MAX_FILE_MB = 50
+MAX_FILE_MB = 25        # ponytail: parsing JSON takes ~10x its size in memory; Render free has 512 MB
 RANGES = [('7 days', 7), ('30 days', 30), ('1 year', 365), ('All time', 0)]
 AI_MAX_CHARS = 24_000   # ponytail: the AI only reads the most recent messages that fit in this many characters
 AI_PROMPT = ('You summarise a Telegram chat for its owner. From the messages below, write: the main topics, notable '
@@ -37,7 +37,8 @@ class ChatAnalysis:
         self.app = app
         with open(os.path.join(HERE, 'schema.sql')) as f:
             app.db.apply_schema(f.read())
-        self._task = None  # the running analysis - one at a time, to stay within memory
+        self._lock = asyncio.Lock()  # one analysis at a time, to stay within memory
+        self._task = None
 
         app.command('analyse', 'Analyse a chat', '[chat name]')(self.cmd_analyse)
         app.button('ca')(self.on_button)
@@ -46,6 +47,7 @@ class ChatAnalysis:
         app.api('/chat-analysis/api/list', self.api_list)
         app.api('/chat-analysis/api/report', self.api_report)
         app.api('/chat-analysis/api/report', self.api_delete, method='DELETE')
+        app.api('/chat-analysis/api/import', self.api_import, method='POST')
 
     # --- Bot: /analyse -> pick a chat -> pick a period ---
 
@@ -93,16 +95,19 @@ class ChatAnalysis:
 
     async def _start(self, say, job):
         """Run `job` in the background so the bot stays responsive; report failures in the chat."""
-        if self._task and not self._task.done():
+        if self._lock.locked():
             job.close()
-            await say('Another analysis is still running - try again when it finishes.')
+            await say(BUSY)
             return
+        await self._lock.acquire()  # taken now, so a second request can't slip in before the job starts
 
         async def run():
             try:
                 await job
             except Exception as e:
                 await say(f'❌ Analysis failed: {e}')
+            finally:
+                self._lock.release()
         self._task = asyncio.ensure_future(run())
 
     async def _analyse_chat(self, say, chat_id: int, days: int):
@@ -125,14 +130,14 @@ class ChatAnalysis:
                            capped=read >= MAX_MESSAGES)
 
     async def _analyse_file(self, say, event):
-        data = json.loads(await event.download_media(file=bytes))
-        title, private, chat_id, msgs = sources.from_export(data)
-        capped = len(msgs) > MAX_MESSAGES
-        msgs = sorted(msgs, key=lambda m: m.time)[-MAX_MESSAGES:]
-        key = f'file:{chat_id if chat_id is not None else title[:50]}'
+        raw = await event.download_media(file=bytes)
+        loop = asyncio.get_running_loop()
+        key, title, private, msgs, capped = await loop.run_in_executor(None, parse_export, raw)
         await self._finish(say, key, title, private, 'Imported export', msgs, capped)
 
-    async def _finish(self, say, key, title, private, source, msgs, capped):
+    async def _build(self, key, title, private, source, msgs, capped, say=None) -> dict:
+        """Analyse, add the AI summary if configured, save. Slow parts run in a thread so tracking keeps going."""
+        say = say or _quiet
         await say(f'Analysing {len(msgs):,} messages…')
         loop = asyncio.get_running_loop()
         report = await loop.run_in_executor(None, analysis.analyse, msgs, private)
@@ -144,8 +149,25 @@ class ChatAnalysis:
             except Exception as e:
                 report['ai_error'] = str(e)
         self.save(key, title, source, report)
+        return report
+
+    async def _finish(self, say, key, title, private, source, msgs, capped):
+        report = await self._build(key, title, private, source, msgs, capped, say)
         link = self.app.dashboard_link('/#/chat-analysis/?id=' + quote(key))
         await say(summary_text(report), buttons=[Button.url('Open full report', link)] if link else None)
+
+    async def api_import(self, query: dict, body: bytes):
+        """Dashboard upload of a Telegram Desktop result.json. Returns {'id'} or {'error'}."""
+        if self._lock.locked():
+            return {'error': BUSY}
+        async with self._lock:
+            try:
+                loop = asyncio.get_running_loop()
+                key, title, private, msgs, capped = await loop.run_in_executor(None, parse_export, body)
+                await self._build(key, title, private, 'Imported export', msgs, capped)
+            except Exception as e:
+                return {'error': str(e)}
+        return {'id': key}
 
     # --- Saved reports ---
 
@@ -174,6 +196,27 @@ class ChatAnalysis:
         self.app.db.execute('DELETE FROM chat_analysis_reports WHERE id = ?', (query.get('id', ''),))
         self.app.db.commit()
         return {'ok': True}
+
+
+BUSY = 'Another analysis is still running - try again when it finishes.'
+
+
+async def _quiet(*args, **kwargs):
+    pass
+
+
+def parse_export(raw: bytes):
+    """result.json bytes -> (report id, title, private, messages, capped). Keeps the most recent MAX_MESSAGES."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ValueError('That file is not valid JSON. Export the chat from Telegram Desktop with format JSON.')
+    title, private, chat_id, msgs = sources.from_export(data)
+    if not msgs:
+        raise ValueError('No messages in this export')
+    capped = len(msgs) > MAX_MESSAGES
+    msgs = sorted(msgs, key=lambda m: m.time)[-MAX_MESSAGES:]
+    return f'file:{chat_id if chat_id is not None else title[:50]}', title, private, msgs, capped
 
 
 def _duration(seconds: float) -> str:
