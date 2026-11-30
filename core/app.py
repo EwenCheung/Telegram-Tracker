@@ -40,8 +40,6 @@ class App:
             if self._bot_token else None
         self._startup_hooks: List[Callable[[], Awaitable[None]]] = []
 
-        self.command('dashboard', 'Open the web dashboard')(self._cmd_dashboard)
-
     # ---- Module interface ----
 
     def command(self, name: str, description: str, usage: str = ''):
@@ -98,11 +96,16 @@ class App:
 
     # ---- Running ----
 
-    def run(self, modules: list):
+    def setup(self, modules: list):
+        """Let each module register itself. /dashboard goes last, so the bot's menu ends with it."""
         for module in modules:
             module.setup(self)
+        self.command('dashboard', 'Open the web dashboard - everything else is there')(self._cmd_dashboard)
         if self.commands:
             self.commands.attach()
+
+    def run(self, modules: list):
+        self.setup(modules)
 
         while True:
             try:
