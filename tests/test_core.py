@@ -100,12 +100,10 @@ class AppTest(unittest.TestCase):
             from core.app import App
             from modules import MODULES
             app = App()
-            for m in MODULES:
-                m.setup(app)
-            app.commands.attach()
+            app.setup(MODULES)
         help_text = app.commands.help_text()
-        for cmd in ('/dashboard', '/add', '/remove', '/list', '/report', '/analyse'):
-            self.assertIn(cmd, help_text)
+        commands = [line.split()[0] for line in help_text.splitlines()]
+        self.assertEqual(commands, ['/list', '/add', '/analyse', '/dashboard'])  # the bot stays this simple
         self.assertEqual(list(app.web._pages), ['/user-tracker/', '/chat-analysis/'])
         self.assertIn('ca', app.commands._buttons)
 
