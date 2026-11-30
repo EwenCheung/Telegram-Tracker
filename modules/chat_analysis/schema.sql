@@ -7,3 +7,15 @@ CREATE TABLE IF NOT EXISTS chat_analysis_reports (
     created timestamptz NOT NULL,
     report text NOT NULL         -- JSON from analysis.analyse()
 );
+
+-- The analysed messages (zlib-compressed JSON), so the AI insight and Ask AI can read the chat. Deleted with the report.
+CREATE TABLE IF NOT EXISTS chat_analysis_messages (
+    id varchar(64) PRIMARY KEY,  -- report id
+    data bytea NOT NULL
+);
+
+-- Ask AI conversation for each report: JSON list of {role, content, steps}
+CREATE TABLE IF NOT EXISTS chat_analysis_conversations (
+    id varchar(64) PRIMARY KEY,  -- report id
+    messages text NOT NULL
+);

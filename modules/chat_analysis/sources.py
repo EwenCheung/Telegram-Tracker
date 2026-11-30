@@ -1,4 +1,6 @@
 """Where messages come from: your Telegram account (Telethon) or a Telegram Desktop export (result.json)."""
+import json
+import zlib
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
@@ -71,3 +73,14 @@ def from_export(data: dict) -> Tuple[str, bool, Optional[int], List[Msg]]:
         msgs.append(Msg(m['id'], time, sender, m.get('from') or sender, kind, text, m.get('reply_to_message_id')))
     private = data.get('type') in ('personal_chat', 'bot_chat', 'saved_messages')
     return data.get('name') or 'Imported chat', private, data.get('id'), msgs
+
+
+def pack(msgs: List[Msg]) -> bytes:
+    """Messages -> compressed bytes, stored so the AI insight and Ask AI can read the chat later."""
+    rows = [[m.id, int(m.time.timestamp()), m.sender, m.name, m.kind, m.text, m.reply_to] for m in msgs]
+    return zlib.compress(json.dumps(rows, ensure_ascii=False).encode(), 6)
+
+
+def unpack(data: bytes) -> List[Msg]:
+    return [Msg(i, datetime.fromtimestamp(ts, timezone.utc).astimezone(), s, n, k, t, r)
+            for i, ts, s, n, k, t, r in json.loads(zlib.decompress(bytes(data)))]
