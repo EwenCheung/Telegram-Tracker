@@ -28,3 +28,10 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD  # password for the web dashboard
         sync: false
+      # Optional: AI summary for chat-analysis (any OpenAI-compatible API). Leave blank to skip.
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL  # e.g. gpt-4o-mini
+        sync: false
+      - key: AI_BASE_URL  # blank = OpenAI; else e.g. https://openrouter.ai/api/v1
+        sync: false

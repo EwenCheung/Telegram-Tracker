@@ -2,12 +2,13 @@
 
 ![python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)
 
-Tools for managing your Telegram account, controlled from your own Telegram bot, with a password-protected web dashboard. Built from **modules** - each one adds bot commands and dashboard pages.
+Tools for managing your Telegram account, controlled from your own Telegram bot, with a password-protected web dashboard. Built from **modules** - each one adds bot commands and a dashboard tab.
 
 | Module | What it does |
 |---|---|
 | **user-tracker** | Records when chosen people go online and offline. `/add @someone`, `/report`, and a dashboard with a timeline, summary, and every session (from / to / duration) |
-| *more coming* | e.g. message analysis - see [Adding a module](#adding-a-module) |
+| **chat-analysis** | `/analyse` any chat (or send an exported `result.json`) for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words, catchphrases, and an optional AI summary |
+| *more coming* | see [Adding a module](#adding-a-module) |
 
 Only you can control the bot. All times are Singapore Time (SGT).
 
@@ -93,8 +94,9 @@ Press `Ctrl+C` to stop it before deploying.
    | `BOT_TOKEN` | from step 1 |
    | `SESSION_STRING` | the text from `export_session.py` |
    | `DASHBOARD_PASSWORD` | make up a strong password (for the web dashboard) |
+   | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI summary in chat analysis ([details](#analyse-a-chat)). Leave blank to skip; you can add them later under *Environment* |
 
-5. Click **Apply**. Render creates a free web service + a free Postgres database and starts the tracker. After a few minutes, the *Logs* tab shows `user-tracker: tracking 0 users` and `Running.`
+5. Click **Apply**. Render creates a free web service + a free Postgres database and starts the app. After a few minutes, the *Logs* tab shows `user-tracker: tracking 0 users` and `Running.`
 
 Your app URL looks like `https://telegram-tracker-xxxx.onrender.com` (shown at the top of the service page in Render).
 
@@ -114,7 +116,7 @@ Open your app URL → log in with **any username** and that password.
 
 | URL | What it is |
 |---|---|
-| `https://…onrender.com/` | Dashboard (asks for the password), opens `/user-tracker/` |
+| `https://…onrender.com/` | Dashboard (asks for the password), with a tab per module: **User tracker**, **Chat analysis** |
 | `https://…onrender.com/health` | Health check - always answers `ok`, no password |
 
 ---
@@ -151,6 +153,8 @@ Send these to your bot (it only answers you - the account you logged in with):
 | `/report` | Report for everyone, last 24h |
 | `/report 72` | Report for everyone, last 72h |
 | `/report @username 48` | Report for one person, last 48h |
+| `/analyse` | Pick one of your recent chats to analyse (see [Analyse a chat](#analyse-a-chat)) |
+| `/analyse family` | Search your chats by name |
 | `/dashboard` | Button that opens the web dashboard |
 | `/help` | All commands |
 
@@ -172,6 +176,37 @@ Telegram only shares someone's online status if:
 - their *Privacy → Last seen & online* setting lets you see it.
 
 Nobody can see the status of people who hide it - that's Telegram's rule, not this app's.
+
+### Analyse a chat
+
+1. Send `/analyse` to your bot → tap a chat → pick a period (7 days, 30 days, 1 year, all time)
+2. The bot reads the messages from your account, replies with a short summary and an **Open full report** button
+3. The report is saved on the dashboard's **Chat analysis** tab until you delete it there. Analysing the same chat again replaces it.
+
+**Import instead:** in Telegram Desktop open a chat → ⋮ → *Export chat history* → format **JSON** (media not needed) → send the `result.json` to your bot. Useful for chats you've left or exports someone sent you.
+
+What the report shows - private chats get the relationship view, groups get rankings:
+
+| Section | What it shows |
+|---|---|
+| Overview | messages, daily average, active days, longest daily streak, busiest day, peak time, weekend and late-night share |
+| Over time | messages per day / week / month; for private chats, split by person |
+| When | hour × weekday heatmap |
+| Relationship *(private)* | who starts conversations, has the last word, breaks a 24h+ silence, writes again without a reply, typical reply time |
+| Highlights *(groups)* | most active, night owl, conversation starter, ice breaker, longest streak, fastest replier, quietest lately |
+| Members | every metric per person - click a column to rank by it |
+| Words | most used words, emoji, each person's catchphrases; groups also get who-replies-to-whom and "hot repeats" |
+| AI summary *(optional)* | topics, events, tone and participants - see below |
+
+Up to 50,000 messages per analysis (the most recent), to fit Render's free memory.
+
+**AI summary (optional):** works with any OpenAI-compatible API (OpenAI, OpenRouter, Groq, DeepSeek, a local Ollama, …). Add to `.env` (or Render → *Environment*):
+```
+AI_API_KEY=sk-...
+AI_MODEL=gpt-4o-mini                  # any model your provider offers
+AI_BASE_URL=https://api.openai.com/v1 # leave out for OpenAI
+```
+> The AI summary sends the chat's most recent messages (about 24,000 characters) to that provider. Without `AI_API_KEY` nothing leaves your server.
 
 ---
 
@@ -204,6 +239,9 @@ DASHBOARD_PASSWORD=pick-a-strong-password
 | `PORT` | - | Web port for the dashboard and `/health` (Render sets it) |
 | `LOG_USER_UPDATES` | `false` | user-tracker: print `✅ Name` / `❌ Name` on every change |
 | `ESCAPE_EMOJIS` | `false` | user-tracker: store emoji in names as text |
+| `AI_API_KEY` | - | chat-analysis: key for the AI summary. Unset = no AI summary |
+| `AI_MODEL` | - | chat-analysis: model name, e.g. `gpt-4o-mini` |
+| `AI_BASE_URL` | `https://api.openai.com/v1` | chat-analysis: any OpenAI-compatible API |
 
 ---
 
@@ -215,6 +253,7 @@ core/                     the platform - shared by all modules
   app.py                  App: Telegram login, bot, web server, database, run loop
   bot.py                  owner-only bot commands, /help and the "/" menu
   web.py                  /health, password login, pages and JSON APIs
+  dashboard.html          the dashboard frame: one tab per module page
   db.py                   SQLite (local) or Postgres (Render), same interface
 modules/
   __init__.py             MODULES = [...]  - the enabled modules
@@ -224,6 +263,11 @@ modules/
     stats.py              report maths (pure functions)
     schema.sql            its tables (created automatically)
     dashboard.html        its dashboard page
+  chat_analysis/          /analyse and chat-export import
+    __init__.py           bot flow, saved reports, AI summary
+    analysis.py           the metrics (pure functions)
+    sources.py            Telegram messages / result.json -> one message format
+    schema.sql, dashboard.html
 tests/                    python -m unittest
 scripts/export_session.py prints SESSION_STRING for Render
 ```
@@ -237,8 +281,11 @@ A module is a folder in `modules/` with a `setup(app)` function. Everything it n
 | `client` | use your Telegram account (Telethon client) - read messages, listen to events |
 | `db` | `db.execute(sql, params)` with `?` placeholders, `db.commit()`, `db.apply_schema(sql)` |
 | `command(name, description, usage='')` | add a bot command (owner-only, shows in `/help` and the `/` menu) |
-| `page(path, title, html_file)` | add a password-protected dashboard page |
-| `api(path, fn)` | add a password-protected JSON endpoint: `fn(query) -> dict` |
+| `button(prefix)` | handle taps on inline buttons made with `Button.inline(text, f'{prefix}:{data}')` |
+| `on_file(fn)` | handle a file the owner sends the bot (ignore files that aren't yours) |
+| `page(path, title, html_file)` | add a password-protected dashboard tab |
+| `api(path, fn, method='GET')` | add a password-protected JSON endpoint: `fn(query) -> dict`; `method='DELETE'` for deletes |
+| `dashboard_link(path)` | https link to the dashboard for a Telegram button (or `None`) |
 | `on_startup(fn)` | run an async function after connecting to Telegram |
 | `resolve(who)` | look up a user from `@username`, `+phone` or id |
 
@@ -272,7 +319,7 @@ MODULES = [user_tracker, message_stats]
 
 Rules of thumb:
 - **Prefix your tables** with the module name (`message_stats_...`) and use `CREATE TABLE IF NOT EXISTS` - schemas run on every start.
-- **Put web paths under the module name** (`/message-stats/...`). With more than one page, `/` becomes a list of dashboards.
+- **Put web paths under the module name** (`/message-stats/...`). Each `page` becomes a dashboard tab; link to one with `/#/message-stats/`.
 - **Keep logic pure where you can** (like `user_tracker/stats.py`) so it's easy to test in `tests/`.
 
 ---
