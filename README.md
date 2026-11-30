@@ -131,7 +131,7 @@ Your app URL looks like `https://telegram-tracker-xxxx.onrender.com` (shown at t
 
 ## 4. Open the dashboard
 
-Open your app URL (or send `/dashboard` to your bot and tap the button) → log in with **any username** and your `DASHBOARD_PASSWORD`. Works on your phone too.
+Open your app URL (or send `/dashboard` to your bot and tap the button) → log in with your `DASHBOARD_PASSWORD`. Works on your phone too.
 
 Left `DASHBOARD_PASSWORD` blank in step 3? The dashboard stays off until you set it: Render → your **telegram-tracker** service → **Environment** → **Add Environment Variable** `DASHBOARD_PASSWORD` = a strong password → **Save, rebuild, and deploy**.
 
@@ -267,7 +267,7 @@ To set everything up again from scratch (e.g. a new bot or a new Render app). Th
 
 ### Dashboard on your computer (optional)
 
-Add to `.env`, restart `python main.py`, then open http://localhost:8080 (any username + your password):
+Add to `.env`, restart `python main.py`, then open http://localhost:8080 and log in with that password:
 ```
 PORT=8080
 DASHBOARD_PASSWORD=pick-a-strong-password
