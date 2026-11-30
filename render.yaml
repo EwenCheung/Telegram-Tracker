@@ -1,0 +1,30 @@
+databases:
+  - name: telegram-tracker-db
+    plan: free
+
+services:
+  - type: web
+    name: telegram-tracker
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DB_TYPE
+        value: postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: telegram-tracker-db
+          property: connectionString
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: SESSION_STRING  # from: python scripts/export_session.py
+        sync: false
+      - key: DASHBOARD_PASSWORD  # password for the web dashboard
+        sync: false
