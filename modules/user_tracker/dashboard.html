@@ -54,6 +54,7 @@
   main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
   h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .embedded h1 { display: none; }  /* the dashboard tab already names it */
   .updated { color: var(--text-secondary); font-size: 12px; margin-right: auto; }
   .range { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
   .range button {
@@ -164,6 +165,7 @@
 <div class="tooltip" id="tooltip" role="tooltip"></div>
 
 <script>
+  if (window.top !== window) document.documentElement.classList.add('embedded');
   let hours = 24;
   try { hours = Number(localStorage.getItem('hours')) || 24; } catch (e) {}
 
