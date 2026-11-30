@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Analysis</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e0;
+    --grid: #ececea;
+    --baseline: #c2c2c2;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --track: #f0f0ee;
+    --danger: #c0392b;
+    --seq-1: #84b9f3; --seq-2: #519ced; --seq-3: #257de0; --seq-4: #1b64be; --seq-5: #0f4a96;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2c2c2c;
+      --grid: #262626;
+      --baseline: #474747;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --track: #222222;
+      --danger: #eb6263;
+      --seq-1: #1757ac; --seq-2: #2370cd; --seq-3: #338ced; --seq-4: #6aabf1; --seq-5: #9dc8f7;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --grid: #262626;
+    --baseline: #474747;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --track: #222222;
+    --danger: #eb6263;
+    --seq-1: #1757ac; --seq-2: #2370cd; --seq-3: #338ced; --seq-4: #6aabf1; --seq-5: #9dc8f7;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; }
+  h1 { font-size: 20px; margin: 0 auto 0 0; letter-spacing: -0.01em; }
+  .embedded h1 { display: none; }
+  .meta { color: var(--text-secondary); font-size: 12px; margin: 0 0 16px; }
+  select, button.action {
+    font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; max-width: 100%;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+  }
+  button.action { cursor: pointer; }
+  button.danger { color: var(--danger); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--text-secondary); }
+  .muted { color: var(--text-secondary); }
+  .small { font-size: 12px; }
+  .empty { color: var(--text-secondary); padding: 48px 16px; text-align: center; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+
+  /* Stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card .tiles { margin-bottom: 0; }
+  .tile { min-width: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .tile .label { font-size: 12px; color: var(--text-secondary); }
+  .tile .value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .sub { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Column chart */
+  .chart { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 8px; }
+  .yaxis { display: flex; flex-direction: column; justify-content: space-between; height: 160px;
+           font-size: 11px; color: var(--text-secondary); text-align: right; font-variant-numeric: tabular-nums; }
+  .yaxis span { transform: translateY(-50%); }
+  .yaxis span:last-child { transform: translateY(50%); }
+  .plot { position: relative; height: 160px; border-bottom: 1px solid var(--baseline);
+          background: linear-gradient(var(--grid), var(--grid)) 0 0 / 100% 1px no-repeat,
+                      linear-gradient(var(--grid), var(--grid)) 0 50% / 100% 1px no-repeat; }
+  .cols { position: absolute; inset: 0; display: flex; align-items: flex-end; }
+  .col { flex: 1; height: 100%; min-width: 0; display: flex; flex-direction: column-reverse; gap: 2px;
+         padding: 0 1px; background: none; border: 0; cursor: default; }
+  .col.wide { padding: 0 2px; }
+  .col i { display: block; border-radius: 0; }
+  .col i:last-child { border-radius: 4px 4px 0 0; }
+  .col:hover i, .col:focus-visible i { filter: brightness(1.15); outline: 1px solid var(--text-primary); }
+  .xaxis { position: relative; height: 18px; margin-top: 4px; font-size: 11px; color: var(--text-secondary); }
+  .xaxis span { position: absolute; white-space: nowrap; transform: translateX(-50%); }
+  .xaxis span:first-child { transform: none; }
+  .xaxis span:last-child { transform: translateX(-100%); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--text-secondary); margin-bottom: 10px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  /* Heatmap */
+  .heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 2px; font-size: 11px; }
+  .heat .lab { color: var(--text-secondary); line-height: 18px; white-space: nowrap; }
+  .heat .cell { height: 18px; border-radius: 3px; background: var(--track); border: 0; padding: 0; }
+  .heat .cell:hover, .heat .cell:focus-visible { outline: 2px solid var(--text-primary); }
+  .scale { display: flex; align-items: center; gap: 4px; justify-content: flex-end; margin-top: 10px; font-size: 11px; color: var(--text-secondary); }
+  .scale i { width: 14px; height: 10px; border-radius: 2px; }
+
+  /* Horizontal bars */
+  .hbar { display: grid; grid-template-columns: minmax(70px, 34%) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 3px 0; }
+  .hbar .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hbar .track { height: 10px; border-radius: 0 4px 4px 0; background: none; }
+  .hbar .fill { height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--series-1); }
+  .hbar .num { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; min-width: 36px; text-align: right; }
+  .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  th[aria-sort] button { color: var(--text-primary); }
+  td.num, th.num { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  #rel td:first-child { color: var(--text-secondary); white-space: normal; }
+
+  .person { margin-bottom: 14px; }
+  .person:last-child { margin-bottom: 0; }
+  .person .who { font-weight: 600; margin-bottom: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--track); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+  .chip b { font-weight: 600; color: var(--text-secondary); margin-left: 4px; }
+
+  .ai h3 { font-size: 14px; margin: 14px 0 4px; }
+  .ai h3:first-child { margin-top: 0; }
+  .ai p { margin: 4px 0; }
+  .ai ul { margin: 4px 0; padding-left: 20px; }
+  .note { border-left: 3px solid var(--series-2); padding: 6px 10px; margin: 0 0 16px; background: var(--surface-1); font-size: 13px; }
+
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 10; display: none; max-width: 280px;
+    background: var(--text-primary); color: var(--surface-1);
+    padding: 6px 8px; border-radius: 6px; font-size: 12px; white-space: pre-line;
+  }
+  @media (max-width: 620px) {
+    .grid2, .cols2 { grid-template-columns: minmax(0, 1fr); }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .heat .lab.h { visibility: hidden; }
+    .heat .lab.h.show { visibility: visible; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Chat Analysis</h1>
+    <select id="report" aria-label="Saved analysis"></select>
+    <button class="action danger" id="delete" type="button">Delete</button>
+  </header>
+  <p class="meta" id="meta"></p>
+
+  <div class="empty" id="empty" hidden>
+    No saved analyses yet.<br>Send <b>/analyse</b> to your bot, or send it a chat export (<b>result.json</b> from Telegram Desktop).
+  </div>
+
+  <div id="content" hidden>
+    <div class="note" id="note" hidden></div>
+    <section class="tiles" id="tiles" aria-label="Overview"></section>
+
+    <section class="card" id="ai-card" hidden>
+      <h2>AI summary</h2>
+      <div class="ai" id="ai"></div>
+    </section>
+
+    <section class="card">
+      <h2 id="trend-title">Messages over time</h2>
+      <div id="trend"></div>
+    </section>
+
+    <section class="card" id="monthly-card" hidden>
+      <h2>Messages per month, by person</h2>
+      <div id="monthly"></div>
+    </section>
+
+    <section class="card">
+      <h2>When the chat is active (SGT)</h2>
+      <div class="heat" id="heatmap"></div>
+      <div class="scale" aria-hidden="true">Fewer <i style="background:var(--track)"></i><i style="background:var(--seq-1)"></i><i style="background:var(--seq-2)"></i><i style="background:var(--seq-3)"></i><i style="background:var(--seq-4)"></i><i style="background:var(--seq-5)"></i> More</div>
+    </section>
+
+    <section class="card" id="rel-card" hidden>
+      <h2>Relationship</h2>
+      <div class="table-wrap"><table id="rel"></table></div>
+    </section>
+
+    <section class="card" id="highlights-card" hidden>
+      <h2>Highlights</h2>
+      <div class="tiles" id="highlights"></div>
+    </section>
+
+    <section class="card">
+      <h2>Members <span class="muted small">· click a column to rank by it</span></h2>
+      <div class="table-wrap"><table id="members"></table></div>
+    </section>
+
+    <div class="grid2">
+      <section class="card">
+        <h2>Message types</h2>
+        <div id="types"></div>
+      </section>
+      <section class="card">
+        <h2>Top emoji</h2>
+        <div id="emojis"></div>
+      </section>
+    </div>
+
+    <section class="card" id="pairs-card" hidden>
+      <h2>Who replies to whom</h2>
+      <div id="pairs"></div>
+    </section>
+
+    <section class="card">
+      <h2>Most used words</h2>
+      <div class="cols2" id="words"></div>
+    </section>
+
+    <section class="card" id="phrases-card" hidden>
+      <h2>Catchphrases and favourite words</h2>
+      <div id="phrases"></div>
+    </section>
+
+    <section class="card" id="repeats-card" hidden>
+      <h2>Hot repeats <span class="muted small">· the same message sent in a row by 3+ people</span></h2>
+      <div class="table-wrap"><table id="repeats"></table></div>
+    </section>
+  </div>
+</main>
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+  if (window.top !== window) document.documentElement.classList.add('embedded');
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;  // textContent only: names and messages come from Telegram
+    return e;
+  };
+  const TZ = 'Asia/Singapore';
+  const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const DAYS_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const num = (n) => n.toLocaleString();
+  const pct = (x) => Math.round(x * 100) + '%';
+  const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
+  const fmtDate = (iso) => new Date(iso).toLocaleDateString([], { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtDateTime = (iso) => new Date(iso).toLocaleString([], { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const fmtDur = (s) => {
+    if (s == null) return '–';
+    s = Math.round(s);
+    if (s < 60) return s + 's';
+    const m = Math.floor(s / 60), h = Math.floor(m / 60);
+    return h ? `${h}h ${m % 60}m` : `${m}m ${s % 60}s`;
+  };
+  const TYPE_NAMES = { text: 'Text', photo: 'Photos', video: 'Videos', sticker: 'Stickers', gif: 'GIFs',
+                       voice: 'Voice messages', file: 'Files', other: 'Other' };
+
+  // ---- Tooltip ----
+  function tip(target, text) {
+    target.setAttribute('aria-label', text.replace(/\n/g, ' · '));
+    const show = () => {
+      const t = $('tooltip');
+      t.textContent = text;
+      t.style.display = 'block';
+      const r = target.getBoundingClientRect();
+      t.style.left = Math.min(Math.max(8, r.left + r.width / 2 - t.offsetWidth / 2), innerWidth - t.offsetWidth - 8) + 'px';
+      t.style.top = Math.max(8, r.top - t.offsetHeight - 6) + 'px';
+    };
+    const hide = () => { $('tooltip').style.display = 'none'; };
+    target.addEventListener('mouseenter', show);
+    target.addEventListener('focus', show);
+    target.addEventListener('mouseleave', hide);
+    target.addEventListener('blur', hide);
+  }
+
+  // ---- Charts ----
+  // buckets: [{label, values: [n per series], tip}], colors: CSS colors per series
+  function columnChart(container, buckets, colors) {
+    container.replaceChildren();
+    const max = Math.max(1, ...buckets.map((b) => b.values.reduce((a, v) => a + v, 0)));
+    const chart = el('div', 'chart'), yaxis = el('div', 'yaxis'), plot = el('div', 'plot'), cols = el('div', 'cols');
+    yaxis.append(el('span', '', num(max)), el('span', '', num(Math.round(max / 2))), el('span', '', '0'));
+    for (const b of buckets) {
+      const col = el('button', 'col' + (buckets.length < 40 ? ' wide' : ''));
+      col.type = 'button';
+      b.values.forEach((v, i) => {
+        if (!v) return;
+        const seg = el('i');
+        seg.style.height = (v / max) * 100 + '%';
+        seg.style.background = colors[i];
+        col.append(seg);
+      });
+      tip(col, b.tip);
+      cols.append(col);
+    }
+    plot.append(cols);
+    chart.append(yaxis, plot);
+    const axis = el('div', 'xaxis'), idx = [...new Set([0, Math.floor((buckets.length - 1) / 2), buckets.length - 1])];
+    for (const i of idx) {
+      const s = el('span', '', buckets[i].label);
+      s.style.left = (buckets.length === 1 ? 0 : (i / (buckets.length - 1)) * 100) + '%';
+      axis.append(s);
+    }
+    const spacer = el('div');
+    const wrap = el('div', 'chart');
+    wrap.append(spacer, axis);
+    container.append(chart, wrap);
+  }
+
+  function hbars(container, rows, color) {  // rows: [[label, value, tooltip]]
+    container.replaceChildren();
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    if (!rows.length) container.append(el('div', 'muted small', 'Nothing to show'));
+    for (const [label, value, text] of rows) {
+      const row = el('div', 'hbar'), track = el('div', 'track'), fill = el('div', 'fill');
+      fill.style.width = (value / max) * 100 + '%';
+      if (color) fill.style.background = color;
+      track.append(fill);
+      row.append(el('div', 'lab', label), track, el('div', 'num', num(value)));
+      row.title = text || `${label}: ${num(value)}`;
+      container.append(row);
+    }
+  }
+
+  // Daily counts -> day, week or month buckets depending on the time span
+  function trendBuckets(daily) {
+    const counts = new Map(daily);
+    const toUTC = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+    const iso = (t) => new Date(t).toISOString().slice(0, 10);
+    const first = toUTC(daily[0][0]), last = toUTC(daily[daily.length - 1][0]);
+    const spanDays = (last - first) / 864e5 + 1;
+    const unit = spanDays <= 92 ? 'day' : spanDays <= 730 ? 'week' : 'month';
+    const keyOf = (t) => {
+      const d = new Date(t);
+      if (unit === 'day') return iso(t);
+      if (unit === 'month') return iso(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+      return iso(t - ((d.getUTCDay() + 6) % 7) * 864e5);  // week starting Monday
+    };
+    const buckets = new Map();
+    for (let t = first; t <= last; t += 864e5) {
+      const k = keyOf(t);
+      buckets.set(k, (buckets.get(k) || 0) + (counts.get(iso(t)) || 0));
+    }
+    const fmt = (k) => new Date(k + 'T00:00:00Z').toLocaleDateString([], unit === 'month'
+      ? { timeZone: 'UTC', month: 'short', year: 'numeric' } : { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' });
+    return { unit, buckets: [...buckets].map(([k, n]) => ({
+      label: fmt(k), values: [n], tip: `${unit === 'week' ? 'Week of ' : ''}${fmt(k)}\n${num(n)} messages` })) };
+  }
+
+  function renderHeatmap(heatmap) {
+    const box = $('heatmap');
+    box.replaceChildren();
+    const max = Math.max(1, ...heatmap.flat());
+    box.append(el('span'));
+    for (let h = 0; h < 24; h++) box.append(el('span', 'lab h' + (h % 6 === 0 ? ' show' : ''), h % 3 === 0 ? String(h).padStart(2, '0') : ''));
+    heatmap.forEach((row, d) => {
+      box.append(el('span', 'lab', DAYS[d]));
+      row.forEach((v, h) => {
+        const c = el('button', 'cell');
+        c.type = 'button';
+        if (v) c.style.background = `var(--seq-${Math.min(5, Math.ceil((v / max) * 5))})`;
+        tip(c, `${DAYS_LONG[d]} ${String(h).padStart(2, '0')}:00–${String(h + 1).padStart(2, '0')}:00\n${num(v)} messages`);
+        box.append(c);
+      });
+    });
+  }
+
+  // ---- Sections ----
+  function tile(container, label, value, sub) {
+    const t = el('div', 'tile');
+    t.append(el('div', 'label', label), el('div', 'value', value));
+    if (sub) t.append(el('div', 'sub', sub));
+    container.append(t);
+  }
+
+  function renderAI(text) {
+    const box = $('ai');
+    box.replaceChildren();
+    let list = null;
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/\*\*/g, '').trim();
+      if (!line) { list = null; continue; }
+      if (/^#+\s/.test(line)) { list = null; box.append(el('h3', '', line.replace(/^#+\s*/, ''))); continue; }
+      if (/^([-*•]|\d+\.)\s/.test(line)) {
+        if (!list) { list = el('ul'); box.append(list); }
+        list.append(el('li', '', line.replace(/^([-*•]|\d+\.)\s*/, '')));
+        continue;
+      }
+      list = null;
+      box.append(el('p', '', line));
+    }
+  }
+
+  const MEMBER_COLUMNS = [
+    ['name', 'Name', (m) => m.name, false],
+    ['messages', 'Messages', (m) => num(m.messages), true],
+    ['share', 'Share', (m) => pct(m.share), true],
+    ['avg_length', 'Avg length', (m) => m.avg_length, true],
+    ['media', 'Media', (m) => num(m.media), true],
+    ['stickers', 'Stickers', (m) => num(m.stickers), true],
+    ['night', 'Late night', (m) => num(m.night), true],
+    ['streak', 'Streak (days)', (m) => m.streak, true],
+    ['started', 'Started convos', (m) => num(m.started), true],
+    ['ice_breaks', 'Broke silence', (m) => num(m.ice_breaks), true],
+    ['reply_median', 'Reply time', (m) => fmtDur(m.reply_median), true],
+    ['last', 'Last message', (m) => fmtDate(m.last), true],
+    ['style', 'Most active', (m) => m.style, false],
+  ];
+  let sortKey = 'messages', sortDesc = true, current = null;
+
+  function renderMembers() {
+    const table = $('members'), members = [...current.members];
+    const val = (m) => m[sortKey];
+    members.sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (x == null) return 1;
+      if (y == null) return -1;
+      const c = typeof x === 'string' ? x.localeCompare(y) : x - y;
+      return sortDesc ? -c : c;
+    });
+    const head = el('tr');
+    for (const [key, label, , numeric] of MEMBER_COLUMNS) {
+      const th = el('th', numeric ? 'num' : ''), b = el('button', '', label);
+      b.type = 'button';
+      if (key === sortKey) th.setAttribute('aria-sort', sortDesc ? 'descending' : 'ascending');
+      b.addEventListener('click', () => {
+        // reply time ranks fastest first; everything else largest first
+        if (sortKey === key) sortDesc = !sortDesc; else { sortKey = key; sortDesc = key !== 'reply_median' && key !== 'name'; }
+        renderMembers();
+      });
+      th.append(b);
+      head.append(th);
+    }
+    const thead = el('thead'), tbody = el('tbody');
+    thead.append(head);
+    for (const m of members) {
+      const tr = el('tr');
+      for (const [, , fmt, numeric] of MEMBER_COLUMNS) tr.append(el('td', numeric ? 'num' : '', String(fmt(m))));
+      tbody.append(tr);
+    }
+    table.replaceChildren(thead, tbody);
+    if (current.overview.members > current.members.length) {
+      const tr = el('tr'), td = el('td', 'muted small', `Showing the ${current.members.length} most active of ${num(current.overview.members)} members`);
+      td.colSpan = MEMBER_COLUMNS.length;
+      tr.append(td);
+      tbody.append(tr);
+    }
+  }
+
+  function renderRelationship(r) {
+    const [a, b] = r.members, conv = r.overview.conversations || 1;
+    const rows = [
+      ['Messages', (m) => `${num(m.messages)} (${pct(m.share)})`],
+      ['Average message length', (m) => `${m.avg_length} characters`],
+      ['Started a conversation', (m) => `${plural(m.started, 'time')} (${pct(m.started / conv)})`],
+      ['Had the last word', (m) => plural(m.ended, 'time')],
+      ['Broke a 24h+ silence', (m) => plural(m.ice_breaks, 'time')],
+      ['Wrote again after 30m+ without a reply', (m) => plural(m.follow_ups, 'time')],
+      ['Typical reply time', (m) => fmtDur(m.reply_median)],
+      ['Media / stickers', (m) => `${num(m.media)} / ${num(m.stickers)}`],
+      ['Late-night messages (00–06)', (m) => num(m.night)],
+      ['Longest daily streak', (m) => plural(m.streak, 'day')],
+      ['Most active', (m) => m.style],
+    ];
+    const head = el('tr');
+    head.append(el('th'));
+    [a, b].forEach((m, i) => {
+      const th = el('th'), sw = el('span', 'swatch');
+      sw.style.background = `var(--series-${i + 1})`;
+      th.append(sw, document.createTextNode(m.name));
+      head.append(th);
+    });
+    const thead = el('thead'), tbody = el('tbody');
+    thead.append(head);
+    for (const [label, fmt] of rows) {
+      const tr = el('tr');
+      tr.append(el('td', '', label), el('td', '', fmt(a)), el('td', '', fmt(b)));
+      tbody.append(tr);
+    }
+    $('rel').replaceChildren(thead, tbody);
+
+    // Monthly split, stacked by person
+    const legend = el('div', 'legend');
+    [a, b].forEach((m, i) => {
+      const item = el('span'), sw = el('span', 'swatch');
+      sw.style.background = `var(--series-${i + 1})`;
+      item.append(sw, document.createTextNode(m.name));
+      legend.append(item);
+    });
+    const monthName = (k) => new Date(k + '-01T00:00:00Z').toLocaleDateString([], { timeZone: 'UTC', month: 'short', year: 'numeric' });
+    const buckets = r.monthly.map((mo) => {
+      const va = mo.by[a.id] || 0, vb = mo.by[b.id] || 0, sa = mo.started[a.id] || 0;
+      return { label: monthName(mo.month), values: [va, vb],
+        tip: `${monthName(mo.month)}\n${a.name}: ${num(va)}\n${b.name}: ${num(vb)}\n` +
+             `${a.name} started ${mo.conversations ? pct(sa / mo.conversations) : '–'} of ${mo.conversations} conversations` };
+    });
+    const box = $('monthly');
+    columnChart(box, buckets, ['var(--series-1)', 'var(--series-2)']);
+    box.prepend(legend);
+  }
+
+  function renderHighlights(members) {
+    const box = $('highlights');
+    box.replaceChildren();
+    const top = (key, min) => members.reduce((best, m) => (m[key] > (best ? best[key] : min) ? m : best), null);
+    const pick = [
+      ['Most active', top('messages', 0), (m) => `${num(m.messages)} messages`],
+      ['Night owl', top('night', 0), (m) => `${num(m.night)} messages after midnight`],
+      ['Conversation starter', top('started', 0), (m) => `started ${plural(m.started, 'conversation')}`],
+      ['Ice breaker', top('ice_breaks', 0), (m) => `broke a 24h+ silence ${plural(m.ice_breaks, 'time')}`],
+      ['Longest streak', top('streak', 1), (m) => plural(m.streak, 'day') + ' in a row'],
+      ['Sticker fan', top('stickers', 0), (m) => `${num(m.stickers)} stickers`],
+    ];
+    const repliers = members.filter((m) => m.replies >= 10 && m.reply_median != null);
+    if (repliers.length) {
+      const fast = repliers.reduce((x, y) => (y.reply_median < x.reply_median ? y : x));
+      pick.push(['Fastest replier', fast, (m) => `typically ${fmtDur(m.reply_median)}`]);
+    }
+    const quiet = members.reduce((x, y) => (y.last < x.last ? y : x));
+    pick.push(['Quietest lately', quiet, (m) => `last wrote ${fmtDate(m.last)}`]);
+    for (const [label, m, fmt] of pick) if (m) tile(box, label, m.name, fmt(m));
+  }
+
+  function renderPhrases(members) {
+    const box = $('phrases');
+    box.replaceChildren();
+    let any = false;
+    for (const m of members.slice(0, 15)) {
+      if (!m.catchphrases.length && !m.words.length) continue;
+      any = true;
+      const p = el('div', 'person'), chips = el('div', 'chips');
+      p.append(el('div', 'who', m.name));
+      for (const [text, n] of m.catchphrases) {
+        const c = el('span', 'chip', `“${text}”`);
+        c.append(el('b', '', '×' + n));
+        chips.append(c);
+      }
+      if (m.catchphrases.length) p.append(chips);
+      if (m.words.length) p.append(el('div', 'muted small', 'Favourite words: ' + m.words.map(([w]) => w).join(', ')));
+      box.append(p);
+    }
+    $('phrases-card').hidden = !any;
+  }
+
+  function render(r) {
+    current = r;
+    const o = r.overview;
+    $('meta').textContent = `${r.source} · ${fmtDate(o.first)} – ${fmtDate(o.last)} · analysed ${fmtDateTime(r.created)} SGT`;
+    const notes = [];
+    if (r.capped) notes.push('Only the most recent messages were analysed (limit reached).');
+    if (r.ai_error) notes.push('AI summary failed: ' + r.ai_error);
+    $('note').textContent = notes.join(' ');
+    $('note').hidden = !notes.length;
+
+    const tiles = $('tiles');
+    tiles.replaceChildren();
+    tile(tiles, 'Messages', num(o.messages), r.private ? 'private chat' : `${num(o.members)} people`);
+    tile(tiles, 'Daily average', num(o.daily_avg), 'over ' + plural(o.span_days, 'day'));
+    tile(tiles, 'Active days', `${num(o.active_days)}`, `${pct(o.active_days / o.span_days)} of days`);
+    tile(tiles, 'Longest streak', plural(o.longest_streak, 'day'), 'messages every day');
+    tile(tiles, 'Busiest day', num(o.peak_day[1]), fmtDate(o.peak_day[0] + 'T12:00:00+08:00'));
+    tile(tiles, 'Peak time', `${DAYS[o.peak_weekday]} ${String(o.peak_hour).padStart(2, '0')}:00`, o.style);
+    tile(tiles, 'Conversations', num(o.conversations), 'split by 6h+ silence');
+    tile(tiles, 'Weekend', pct(o.weekend_share), 'of messages');
+    tile(tiles, 'Late night', pct(o.night_share), 'sent 00:00–06:00');
+
+    $('ai-card').hidden = !r.ai_summary;
+    if (r.ai_summary) renderAI(r.ai_summary);
+
+    const trend = trendBuckets(o.daily);
+    $('trend-title').textContent = `Messages per ${trend.unit}`;
+    columnChart($('trend'), trend.buckets, ['var(--series-1)']);
+    renderHeatmap(o.heatmap);
+
+    const pair = r.private && r.members.length === 2;
+    $('rel-card').hidden = $('monthly-card').hidden = !pair;
+    $('highlights-card').hidden = pair;
+    if (pair) renderRelationship(r); else renderHighlights(r.members);
+    renderMembers();
+
+    hbars($('types'), Object.entries(o.types).map(([k, n]) => [TYPE_NAMES[k] || k, n, `${TYPE_NAMES[k] || k}: ${num(n)} (${pct(n / o.messages)})`]));
+    hbars($('emojis'), r.emojis.slice(0, 10).map(([e, n]) => [e, n]));
+    $('pairs-card').hidden = !r.interactions.length || pair;
+    hbars($('pairs'), r.interactions.map(([a, b, n]) => [`${a} → ${b}`, n, `${a} replied to ${b} ${num(n)} times`]));
+
+    const words = r.words.slice(0, 30), half = Math.ceil(words.length / 2);
+    const w1 = el('div'), w2 = el('div');
+    hbars(w1, words.slice(0, half));
+    hbars(w2, words.slice(half));
+    // keep both halves on one scale
+    const max = Math.max(1, ...words.map((w) => w[1]));
+    [w1, w2].forEach((col, i) => col.querySelectorAll('.fill').forEach((f, j) => {
+      f.style.width = (words[i * half + j][1] / max) * 100 + '%';
+    }));
+    $('words').replaceChildren(w1, w2);
+
+    renderPhrases(r.members);
+
+    $('repeats-card').hidden = !r.repeats.length;
+    const rt = $('repeats');
+    rt.replaceChildren();
+    if (r.repeats.length) {
+      const head = el('tr');
+      head.append(el('th', '', 'Message'), el('th', 'num', 'People'), el('th', 'num', 'Times'), el('th', '', 'When'));
+      const thead = el('thead'), tbody = el('tbody');
+      thead.append(head);
+      for (const x of r.repeats) {
+        const tr = el('tr');
+        tr.append(el('td', '', x.text), el('td', 'num', x.people), el('td', 'num', x.count), el('td', '', fmtDate(x.time)));
+        tbody.append(tr);
+      }
+      rt.append(thead, tbody);
+    }
+  }
+
+  // ---- Data ----
+  async function getJSON(url, options) {
+    const res = await fetch(url, { cache: 'no-store', ...options });
+    if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+    return res.json();
+  }
+
+  function remember(id) {
+    const q = id ? '?id=' + encodeURIComponent(id) : '';
+    history.replaceState(null, '', location.pathname + q);
+    try { if (window.top !== window) parent.history.replaceState(null, '', '#' + location.pathname + q); } catch (e) {}
+  }
+
+  async function open(id) {
+    remember(id);
+    try {
+      const r = await getJSON('/chat-analysis/api/report?id=' + encodeURIComponent(id));
+      if (r.error) throw new Error(r.error);
+      render(r);
+      $('content').hidden = false;
+    } catch (e) {
+      $('content').hidden = true;
+      $('meta').textContent = 'Could not load this analysis (' + e.message + ')';
+    }
+  }
+
+  async function loadList(preferred) {
+    let list;
+    try {
+      list = await getJSON('/chat-analysis/api/list');
+    } catch (e) {
+      $('meta').textContent = 'Could not load analyses (' + e.message + ')';
+      return;
+    }
+    const sel = $('report');
+    sel.replaceChildren();
+    for (const x of list) {
+      const o = el('option', '', `${x.title} · ${num(x.messages)} msgs`);
+      o.value = x.id;
+      sel.append(o);
+    }
+    const empty = !list.length;
+    $('empty').hidden = !empty;
+    sel.hidden = $('delete').hidden = empty;
+    if (empty) {
+      $('content').hidden = true;
+      $('meta').textContent = '';
+      remember('');
+      return;
+    }
+    sel.value = list.some((x) => x.id === preferred) ? preferred : list[0].id;
+    open(sel.value);
+  }
+
+  $('report').addEventListener('change', (e) => open(e.target.value));
+  $('delete').addEventListener('click', async () => {
+    const sel = $('report'), name = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '';
+    if (!sel.value || !confirm(`Delete the saved analysis "${name}"?`)) return;
+    try {
+      await getJSON('/chat-analysis/api/report?id=' + encodeURIComponent(sel.value), { method: 'DELETE' });
+    } catch (e) {
+      alert('Could not delete: ' + e.message);
+    }
+    loadList();
+  });
+
+  loadList(new URLSearchParams(location.search).get('id'));
+</script>
+</body>
+</html>
