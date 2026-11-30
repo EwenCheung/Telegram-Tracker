@@ -181,7 +181,7 @@
   }
   .chat-item:last-child { border-bottom: 0; }
   .chat-item:hover { background: var(--track); }
-  .chat-item[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--series-1); }
+  .chat-item[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
   .chat-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-item .kind { font-size: 11px; color: var(--text-secondary); }
   .chat-item .done { font-size: 11px; color: var(--good); white-space: nowrap; }
@@ -198,13 +198,13 @@
   .views { display: flex; gap: 4px; padding: 4px; margin: 0 0 16px; background: var(--track); border-radius: 10px; width: fit-content; max-width: 100%; overflow-x: auto; }
   .views button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--text-secondary); padding: 7px 14px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
   .views button[aria-selected="true"] { background: var(--surface-1); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-  .views .new { font-size: 10px; font-weight: 700; color: var(--series-1); margin-left: 4px; vertical-align: 1px; }
+  .views .new { font-size: 10px; font-weight: 700; color: var(--accent-text); margin-left: 4px; vertical-align: 1px; }
 
   /* AI insight */
   .hero h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
   .hero p { margin: 0 0 12px; }
   .checks { margin: 0 0 16px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 6px 16px; }
-  .checks li::before { content: "✓"; color: var(--series-1); font-weight: 700; margin-right: 8px; }
+  .checks li::before { content: "✓"; color: var(--accent-text); font-weight: 700; margin-right: 8px; }
   .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
   .controls label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
@@ -260,7 +260,7 @@
   .chat-head .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
   .msg { max-width: 88%; }
-  .msg.user { align-self: flex-end; background: var(--series-1); color: #fff; padding: 9px 13px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; padding: 9px 13px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg.bot { align-self: flex-start; overflow-wrap: anywhere; }
   .msg.bot .who { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
   .msg.bot .body h3 { font-size: 14px; margin: 10px 0 4px; }
@@ -279,7 +279,7 @@
   .welcome p { color: var(--text-secondary); margin: 0 0 14px; font-size: 13px; }
   .suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .suggest button { font: inherit; font-size: 13px; text-align: left; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
-  .suggest button:hover { border-color: var(--series-1); }
+  .suggest button:hover { border-color: var(--accent-text); background: var(--accent-soft); }
   .composer { display: flex; gap: 8px; align-items: flex-end; padding: 12px; border-top: 1px solid var(--border); }
   .composer textarea { flex: 1; font: inherit; resize: none; max-height: 160px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary); line-height: 1.4; }
   .composer textarea:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
@@ -305,6 +305,49 @@
     .msg { max-width: 96%; }
     .chat { height: calc(100dvh - 190px); }
   }
+
+  /* --- HIG pass: shared by every page - accessible accent, 44pt touch targets, focus, press feedback, motion --- */
+  :root {
+    --accent: #0071e3;                               /* fills: white text on it is 4.7:1 */
+    --accent-text: light-dark(#0066cc, #4ca3f5);     /* accent as text: >= 4.5:1 on both surfaces */
+    --seg-on: light-dark(#ffffff, #3a3a3c);          /* selected segment, raised like iOS */
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+  }
+  button, select, input, textarea, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  button:not(:disabled), select, a { transition: background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .1s ease; }
+  button:not(:disabled):active { transform: scale(.97); }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, .search:focus, .composer textarea:focus, .add-form input:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; }
+  button.primary, .action.primary, .add-form .action { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:not(:disabled):hover, .add-form .action:not(:disabled):hover { filter: brightness(1.08); }
+
+  /* Segmented control (HIG): one style for time range, period and view switchers */
+  .range, .period, .views {
+    display: inline-flex; gap: 2px; padding: 2px; border: 0; border-radius: 9px; background: var(--track); overflow: visible;
+  }
+  .range button, .period button, .views button {
+    border: 0 !important; border-radius: 7px; background: none; color: var(--text-secondary); padding: 6px 14px;
+  }
+  .range button[aria-pressed="true"], .period button[aria-pressed="true"], .views button[aria-selected="true"] {
+    background: var(--seg-on); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+  }
+  .views { overflow-x: auto; }
+
+  /* Touch: 44pt minimum hit area, and 16px inputs so iOS Safari doesn't zoom on focus */
+  @media (pointer: coarse) {
+    .action, .range button, .period button, .views button, select, input, textarea,
+    .chat-item, .suggest button, .person button, nav a { min-height: 44px; }
+    .person button { min-width: 44px; }
+    input, select, textarea { font-size: 16px !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    button:active { transform: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -314,7 +357,7 @@
     <select id="report" aria-label="Saved analysis"></select>
     <button class="action danger" id="delete" type="button">Delete</button>
     <button class="action import" type="button">Import</button>
-    <button class="action primary open-picker" type="button">＋ Analyse a chat</button>
+    <button class="action primary open-picker" type="button">Analyse a chat</button>
     <input type="file" id="import" accept=".json,application/json" hidden>
   </header>
   <p class="meta" id="meta"></p>
@@ -342,7 +385,7 @@
   <div class="empty" id="empty" hidden>
     <p>No saved analyses yet.</p>
     <div class="empty-actions">
-      <button class="action primary open-picker" type="button">＋ Analyse a chat</button>
+      <button class="action primary open-picker" type="button">Analyse a chat</button>
       <button class="action import" type="button">Import a chat export</button>
     </div>
     <p class="small">or drop <b>result.json</b> anywhere on this page · or send <b>/analyse</b> to your bot</p>
@@ -359,12 +402,12 @@
 
   <div id="content" hidden>
     <nav class="views" role="tablist" aria-label="Report views">
-      <button role="tab" data-view="stats" aria-selected="true">📊 Stats</button>
-      <button role="tab" data-view="insight" aria-selected="false">✨ AI insight</button>
-      <button role="tab" data-view="ask" aria-selected="false">💬 Ask AI</button>
+      <button role="tab" id="tab-stats" aria-controls="view-stats" data-view="stats" aria-selected="true">Stats</button>
+      <button role="tab" id="tab-insight" aria-controls="view-insight" data-view="insight" aria-selected="false" tabindex="-1">AI insight</button>
+      <button role="tab" id="tab-ask" aria-controls="view-ask" data-view="ask" aria-selected="false" tabindex="-1">Ask AI</button>
     </nav>
 
-    <div id="view-stats">
+    <div id="view-stats" role="tabpanel" aria-labelledby="tab-stats">
     <div class="note" id="note" hidden></div>
     <section class="tiles" id="tiles" aria-label="Overview"></section>
 
@@ -436,7 +479,7 @@
     </section>
     </div><!-- /view-stats -->
 
-    <div id="view-insight" hidden>
+    <div id="view-insight" role="tabpanel" aria-labelledby="tab-insight" hidden>
       <section class="card notice" id="insight-unavailable" hidden></section>
       <div id="insight-ready">
         <section class="card hero" id="insight-start">
@@ -468,7 +511,7 @@
       </div>
     </div>
 
-    <div id="view-ask" hidden>
+    <div id="view-ask" role="tabpanel" aria-labelledby="tab-ask" hidden>
       <section class="card notice" id="ask-unavailable" hidden></section>
       <section class="card chat" id="chat">
         <div class="chat-head">
@@ -889,14 +932,27 @@
   const VIEWS = ['stats', 'insight', 'ask'];
   function setView(v) {
     view = VIEWS.includes(v) ? v : 'stats';
-    document.querySelectorAll('.views button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
+    document.querySelectorAll('.views button').forEach((b) => {
+      b.setAttribute('aria-selected', String(b.dataset.view === view));
+      b.tabIndex = b.dataset.view === view ? 0 : -1;  // roving tabindex: Tab enters the tab list once, arrows move within
+    });
     for (const x of VIEWS) $('view-' + x).hidden = x !== view;
     if (current) {
       remember(current.id);
       if (view === 'ask') openChat();
     }
   }
-  document.querySelectorAll('.views button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  document.querySelectorAll('.views button').forEach((b, i, all) => {
+    b.addEventListener('click', () => setView(b.dataset.view));
+    b.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1, Home: -i, End: all.length - 1 - i }[e.key];
+      if (step === undefined) return;
+      e.preventDefault();
+      const next = all[(i + step + all.length) % all.length];
+      setView(next.dataset.view);
+      next.focus();
+    });
+  });
 
   const arr = (x) => (Array.isArray(x) ? x : x ? [x] : []).map((v) => (typeof v === 'string' ? v : JSON.stringify(v)));
   const txt = (x) => (x == null ? '' : typeof x === 'string' ? x : JSON.stringify(x));
