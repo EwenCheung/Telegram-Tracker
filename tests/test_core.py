@@ -1,7 +1,9 @@
 """Run: python -m unittest"""
 import base64
 import json
+import os
 import unittest
+from unittest import mock
 
 from core.web import WebServer
 
@@ -38,6 +40,24 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status(self.web.handle(request('/nope', 's3cret'))), 404)
         self.assertEqual(status(self.web.handle(b'\r\n\r\n')), 400)
         self.assertIn(b'Location: /m/', self.web.handle(request('/', 's3cret')))  # one page: redirect
+
+
+class AppTest(unittest.TestCase):
+
+    def test_modules_plug_in(self):
+        env = {'API_ID': '1', 'API_HASH': 'x', 'BOT_TOKEN': 't', 'SESSION_STRING': '',
+               'DB_TYPE': 'sqlite', 'DB_PATH': ':memory:'}
+        with mock.patch.dict(os.environ, env), mock.patch('core.app.TelegramClient'):  # no session files, no network
+            from core.app import App
+            from modules import MODULES
+            app = App()
+            for m in MODULES:
+                m.setup(app)
+            app.commands.attach()
+        help_text = app.commands.help_text()
+        for cmd in ('/dashboard', '/add', '/remove', '/list', '/report'):
+            self.assertIn(cmd, help_text)
+        self.assertIn('/user-tracker/', app.web._pages)
 
 
 if __name__ == '__main__':
