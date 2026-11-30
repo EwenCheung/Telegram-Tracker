@@ -383,4 +383,4 @@ This project is for **educational purposes only**. Use it responsibly, respect o
 
 ## License
 
-MIT
+[MIT](LICENSE)
