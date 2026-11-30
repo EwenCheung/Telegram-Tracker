@@ -46,6 +46,8 @@ class ChatAnalysis:
         app.api('/chat-analysis/api/report', self.api_report)
         app.api('/chat-analysis/api/report', self.api_delete, method='DELETE')
         app.api('/chat-analysis/api/import', self.api_import, method='POST')
+        app.api('/chat-analysis/api/chats', self.api_chats)
+        app.api('/chat-analysis/api/analyse', self.api_analyse, method='POST')
         app.api('/chat-analysis/api/insight', self.api_insight, method='POST')
         app.api('/chat-analysis/api/ask', self.api_ask, method='POST')
         app.api('/chat-analysis/api/conversation', self.api_conversation)
@@ -131,6 +133,7 @@ class ChatAnalysis:
         me = str((await self.app.client.get_me()).id)
         await self._finish(say, f'tg:{chat_id}', title, isinstance(entity, types.User), source, msgs,
                            capped=read >= MAX_MESSAGES, me=me)
+        return f'tg:{chat_id}'
 
     async def _analyse_file(self, say, event):
         raw = await event.download_media(file=bytes)
@@ -160,6 +163,47 @@ class ChatAnalysis:
         report = await self._build(key, title, private, source, msgs, capped, say, me)
         link = self.app.dashboard_link('/#/chat-analysis/?id=' + quote(key))
         await say(summary_text(report), buttons=[Button.url('Open full report', link)] if link else None)
+
+    async def api_chats(self, query: dict):
+        """Your recent chats for the dashboard's "Analyse a chat" picker; ?q= searches by name."""
+        q = query.get('q', '').strip().lower().lstrip('@')
+        dialogs = await self.app.client.get_dialogs(limit=300 if q else 40)
+        if q:
+            dialogs = [d for d in dialogs if q in (d.name or '').lower()
+                       or q == (getattr(d.entity, 'username', None) or '').lower()]
+        done = {r['id'] for r in self.app.db.execute('SELECT id FROM chat_analysis_reports').fetchall()}
+        return {'chats': [{'id': d.id, 'name': d.name or str(d.id),
+                           'kind': 'private' if isinstance(d.entity, types.User) else 'group',
+                           'analysed': f'tg:{d.id}' in done} for d in dialogs[:40]]}
+
+    async def api_analyse(self, query: dict, body: bytes):
+        """Dashboard version of /analyse: streams progress lines, then {'type': 'done', 'id'}."""
+        if self._lock.locked():
+            yield {'type': 'error', 'message': BUSY}
+            return
+        request = json.loads(body or b'{}')
+        try:
+            chat_id, days = int(request['chat_id']), int(request.get('days', 30))
+        except (KeyError, TypeError, ValueError):
+            yield {'type': 'error', 'message': 'Pick a chat'}
+            return
+        events = asyncio.Queue()
+
+        async def say(text, buttons=None):
+            await events.put({'type': 'progress', 'text': text.split('\n')[0]})
+
+        async def job():  # keeps running even if the page is closed; the report is saved either way
+            async with self._lock:
+                try:
+                    await events.put({'type': 'done', 'id': await self._analyse_chat(say, chat_id, days)})
+                except Exception as e:
+                    await events.put({'type': 'error', 'message': str(e)})
+        self._task = asyncio.ensure_future(job())
+        while True:
+            event = await events.get()
+            yield event
+            if event['type'] in ('done', 'error'):
+                return
 
     async def api_import(self, query: dict, body: bytes):
         """Dashboard upload of a Telegram Desktop result.json. Returns {'id'} or {'error'}."""
