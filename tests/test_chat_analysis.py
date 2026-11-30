@@ -1,10 +1,11 @@
 """Run: python -m unittest"""
+import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
 
 import json
 
-from modules.chat_analysis import analysis, parse_export, sources, summary_text
+from modules.chat_analysis import BUSY, ChatAnalysis, analysis, insight_step, parse_export, sources, summary_text
 from modules.chat_analysis.analysis import Msg
 
 T0 = datetime(2026, 3, 2, 9, 0, tzinfo=timezone(timedelta(hours=8)))  # a Monday, SGT
@@ -95,6 +96,55 @@ class ExportTest(unittest.TestCase):
         for bad in (b'not json', b'{"messages": []}', '{"messages": "x"}'.encode()):
             with self.assertRaises(ValueError):
                 parse_export(bad)
+
+
+class JobTest(unittest.TestCase):
+
+    def test_one_analysis_at_a_time_with_cooldown(self):
+        ca = ChatAnalysis.__new__(ChatAnalysis)  # just the job logic: no Telegram, no database
+        ca.jobs = {}
+
+        async def scenario():
+            gate = asyncio.Event()
+
+            async def slow(update):
+                await update('Reading messages', 0.4, '500 so far', title='Alice')
+                await gate.wait()
+                return 'tg:1'
+
+            async def fails(update):
+                raise RuntimeError('chat is gone')
+
+            self.assertIsNone(ca._job('analyse', 'tg:1:30', slow))
+            await asyncio.sleep(0)
+            self.assertEqual(ca._job('analyse', 'tg:1:30', slow), BUSY)  # double click / second device
+            self.assertEqual(ca._job('analyse', 'tg:2:30', slow), BUSY)  # one analysis at a time
+            job, = ca.api_jobs({})['jobs']  # what every dashboard sees
+            self.assertEqual((job['step'], job['progress'], job['detail'], job['title']),
+                             ('Reading messages', 0.4, '500 so far', 'Alice'))
+            self.assertIsNone(job['finished'])
+
+            gate.set()
+            await asyncio.sleep(0.01)
+            job, = ca.api_jobs({})['jobs']
+            self.assertEqual((job['result'], job['progress'], job['error']), ('tg:1', 1.0, None))
+            self.assertIn('just done', ca._job('analyse', 'tg:1:30', slow))  # cooldown for the same chat
+            self.assertIsNone(ca._job('analyse', 'tg:2:30', fails))  # another chat may start
+            await asyncio.sleep(0.01)
+            self.assertEqual(ca.jobs['analyse']['error'], 'chat is gone')
+            self.assertIsNone(ca._job('analyse', 'tg:2:30', slow))  # a failed run can be retried at once
+            self.assertIsNone(ca._job('insight:tg:1', 'tg:1:en:7', slow))  # AI insight doesn't wait for analysis
+            gate.set()
+            await asyncio.sleep(0.01)
+        asyncio.run(scenario())
+
+    def test_insight_progress_only_moves_forward(self):
+        events = [{'stage': 'reading', 'lines': 900}] + \
+                 [{'stage': 'thinking', 'chars': c} for c in (0, 2000, 50_000)] + \
+                 [{'stage': 'writing', 'chars': c} for c in (0, 3000, 90_000)]
+        bars = [insight_step(e)[1] for e in events]
+        self.assertEqual(bars, sorted(bars))
+        self.assertLess(bars[-1], 0.98)  # 'Saving' (0.98) and done (1.0) come after
 
 
 if __name__ == '__main__':

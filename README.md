@@ -113,7 +113,7 @@ Press `Ctrl+C` to stop it before deploying.
    | `BOT_TOKEN` | from step 1 |
    | `SESSION_STRING` | the text from `export_session.py` |
    | `DASHBOARD_PASSWORD` | make up a strong password (for the web dashboard) |
-   | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI summary, AI insight and Ask AI ([details](#ai-features-optional)). `AI_BASE_URL` is only needed for providers other than OpenAI. Leave all three blank to skip; you can add them later under *Environment* |
+   | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI insight and Ask AI ([details](#ai-features-optional)). `AI_BASE_URL` is only needed for providers other than OpenAI. Leave all three blank to skip; you can add them later under *Environment* |
 
    Everything else (`PYTHON_VERSION`, `DB_TYPE`, `DATABASE_URL`) is filled in by the Blueprint - leave it. `DATABASE_URL` is wired to the new database automatically.
 
@@ -193,8 +193,9 @@ Nobody can see the status of people who hide it - that's Telegram's rule, not th
 ### Analyse a chat
 
 1. On the dashboard's **Chat analysis** tab click **＋ Analyse a chat** → pick a chat (search by name) → pick a period (7 days, 30 days, 1 year, all time) → **Analyse**. Or send `/analyse` to your bot and tap a chat and a period.
-2. It reads the messages from your account and opens the report (the bot replies with a short summary and an **Open full report** button)
-3. The report is saved on the dashboard's **Chat analysis** tab until you delete it there. Analysing the same chat again replaces it.
+2. It reads the messages from your account and computes the stats with plain code - no AI, so it's quick. A progress bar shows each step (reading messages → computing statistics → saving). The report opens when it's done (the bot replies with a short summary and an **Open full report** button)
+3. It runs on the server: switch tabs, close the page, or open the dashboard on your phone - every device shows the same progress. Starting the same analysis twice is blocked, and the same chat can be analysed again 30 seconds after it finishes.
+4. The report is saved on the dashboard's **Chat analysis** tab until you delete it there. Analysing the same chat again replaces it.
 
 **Import a chat export instead** - useful for chats you've left, or exports someone sent you:
 1. In Telegram Desktop open the chat → **⋮** → **Export chat history** → untick photos/videos/files → format **Machine-readable JSON** → **Export**
@@ -213,9 +214,8 @@ What the report shows - private chats get the relationship view, groups get rank
 | Highlights *(groups)* | most active, night owl, conversation starter, ice breaker, longest streak, fastest replier, quietest lately |
 | Members | every metric per person - click a column to rank by it |
 | Words | most used words, emoji, each person's catchphrases; groups also get who-replies-to-whom and "hot repeats" |
-| AI summary *(optional)* | topics, events, tone and participants, written right after the analysis |
 
-**With an AI key** each report also gets two more views (tabs above the report):
+**With an AI key** each report also gets two more views (tabs above the report). The AI only runs when you ask: **Analyse with AI** on the stats, or **Generate insight** - with its own progress bar, shared across devices like the analysis:
 
 | View | What it does |
 |---|---|
@@ -226,7 +226,7 @@ Up to 50,000 messages per analysis (the most recent), to fit Render's free memor
 
 ### AI features (optional)
 
-The AI summary, ✨ AI insight and 💬 Ask AI work with any OpenAI-compatible API (OpenAI, OpenRouter, Groq, DeepSeek, a local Ollama, a university or company AI gateway, …). Set three values - in `.env` on your computer, and under *Environment* on Render (then *Save, rebuild, and deploy*):
+The ✨ AI insight and 💬 Ask AI work with any OpenAI-compatible API (OpenAI, OpenRouter, Groq, DeepSeek, a local Ollama, a university or company AI gateway, …). Set three values - in `.env` on your computer, and under *Environment* on Render (then *Save, rebuild, and deploy*):
 ```
 AI_API_KEY=sk-...                     # your provider's API key
 AI_MODEL=gpt-4o-mini                  # a chat model your provider offers
@@ -235,7 +235,7 @@ AI_BASE_URL=https://api.openai.com/v1 # your provider's API address, ending in /
 Without `AI_API_KEY` the reports still work; the AI tabs just explain how to turn them on.
 Which model? Tested on SoCLaaS: `qwen3.8:27b` gives the sharpest insight but thinks for 3-6 minutes; `gpt-oss-120b` takes ~20 seconds and is a bit shallower. Ask AI is fast with both. Any model you use must support tool calling for Ask AI.
 
-> **Privacy:** the AI features send messages to that provider - the summary sends the most recent ~24,000 characters, the insight a ~36,000-character sample across the whole chat, and Ask AI whatever its searches find. Without `AI_API_KEY` nothing leaves your server.
+> **Privacy:** the AI features send messages to that provider - only when you start them: the insight a ~36,000-character sample across the whole chat, and Ask AI whatever its searches find. Without `AI_API_KEY` nothing leaves your server.
 >
 > To make the insight and Ask AI possible, the analysed messages are **stored (compressed) in your database** with the report. Deleting the analysis deletes them, and its Ask AI conversation. Reports made before this version keep working but need to be analysed again for the AI views.
 
@@ -287,7 +287,7 @@ DASHBOARD_PASSWORD=pick-a-strong-password
 | `PORT` | - | Web port for the dashboard and `/health` (Render sets it) |
 | `LOG_USER_UPDATES` | `false` | user-tracker: print `✅ Name` / `❌ Name` on every change |
 | `ESCAPE_EMOJIS` | `false` | user-tracker: store emoji in names as text |
-| `AI_API_KEY` | - | chat-analysis: API key for the AI summary, AI insight and Ask AI. Unset = AI off |
+| `AI_API_KEY` | - | chat-analysis: API key for the AI insight and Ask AI. Unset = AI off |
 | `AI_MODEL` | - | chat-analysis: model name, e.g. `gpt-4o-mini` (must support tool calling for Ask AI) |
 | `AI_BASE_URL` | `https://api.openai.com/v1` | chat-analysis: any OpenAI-compatible API, ending in `/v1` |
 
@@ -314,7 +314,7 @@ modules/
   chat_analysis/          /analyse and chat-export import
     __init__.py           bot flow, dashboard APIs, saved reports
     analysis.py           the metrics (pure functions)
-    ai.py                 AI summary, AI insight, Ask AI (chatbot + its search tools)
+    ai.py                 AI insight, Ask AI (chatbot + its search tools)
     sources.py            Telegram messages / result.json -> one message format
     schema.sql, dashboard.html
 tests/                    python -m unittest

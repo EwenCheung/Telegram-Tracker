@@ -191,7 +191,17 @@
   .period button { font: inherit; font-size: 13px; padding: 7px 12px; border: 0; cursor: pointer; background: var(--surface-1); color: var(--text-secondary); }
   .period button + button { border-left: 1px solid var(--border); }
   .period button[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; background: var(--track); }
-  .run-progress { margin-top: 12px; font-size: 13px; }
+  /* Progress of a background job (analysis, AI insight) - the same on every device */
+  .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin: 12px 0 0; }
+  .bar i { display: block; width: 0; height: 100%; background: var(--series-1); border-radius: 4px; transition: width .6s ease; }
+  .bar.indeterminate i { width: 30%; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar.indeterminate i { animation-duration: 4s; } }
+  .job-detail { margin: 10px 0 0; }
+  .job-detail:empty { display: none; }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .cta h2 { margin: 0 0 4px; }
+  .cta p { margin: 0; }
   .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
   /* Views: Stats / AI insight / Ask AI */
@@ -362,6 +372,7 @@
   </header>
   <p class="meta" id="meta"></p>
   <p class="status" id="status" role="status" hidden></p>
+  <section class="card" id="job" hidden></section>
 
   <section class="card picker" id="picker" hidden aria-labelledby="picker-title">
     <div class="card-head">
@@ -379,7 +390,6 @@
       </div>
       <button class="action primary" id="run" type="button" disabled>Analyse</button>
     </div>
-    <div class="progress-row run-progress" id="run-progress" hidden><div class="spinner" aria-hidden="true"></div><span id="run-text">Starting…</span></div>
   </section>
 
   <div class="empty" id="empty" hidden>
@@ -411,6 +421,13 @@
     <div class="note" id="note" hidden></div>
     <section class="tiles" id="tiles" aria-label="Overview"></section>
 
+    <section class="card cta" id="ai-cta" hidden>
+      <div>
+        <h2>✨ Want the AI's read on this chat?</h2>
+        <p class="muted">The stats above are plain counting. The AI insight goes further: interest levels, personalities, flags and advice.</p>
+      </div>
+      <button class="action primary" id="ai-cta-go" type="button">Analyse with AI</button>
+    </section>
     <section class="card" id="ai-card" hidden>
       <h2>AI summary</h2>
       <div class="ai" id="ai"></div>
@@ -482,6 +499,10 @@
     <div id="view-insight" role="tabpanel" aria-labelledby="tab-insight" hidden>
       <section class="card notice" id="insight-unavailable" hidden></section>
       <div id="insight-ready">
+        <section class="card" id="insight-progress" hidden>
+          <div id="insight-job"></div>
+          <p class="small muted" style="margin:12px 0 0">Models that think first (like Qwen) can take several minutes. It runs on the server: switch tabs, close the page, or open it on another device - the progress is the same everywhere.</p>
+        </section>
         <section class="card hero" id="insight-start">
           <div id="insight-intro">
             <h3>A candid read on this chat</h3>
@@ -501,11 +522,6 @@
             <button class="action primary" id="generate" type="button">Generate insight</button>
           </div>
           <p class="small muted" id="insight-note" style="margin:12px 0 0"></p>
-        </section>
-        <section class="card" id="insight-progress" hidden>
-          <div class="progress-row"><div class="spinner" aria-hidden="true"></div><b id="progress-title">Generating insight…</b><span class="muted small" id="elapsed"></span></div>
-          <ol class="stages" id="stages"></ol>
-          <p class="small muted" style="margin:12px 0 0">Models that think first (like Qwen) can take several minutes - you can look at Stats or Ask AI meanwhile, just keep this page open.</p>
         </section>
         <div id="insight-result" hidden></div>
       </div>
@@ -878,7 +894,8 @@
     tile(tiles, 'Weekend', pct(o.weekend_share), 'of messages');
     tile(tiles, 'Late night', pct(o.night_share), 'sent 00:00–06:00');
 
-    $('ai-card').hidden = !r.ai_summary;
+    $('ai-cta').hidden = !!(unavailable(r) || r.insight);
+    $('ai-card').hidden = !r.ai_summary;  // reports made before the AI summary became the on-demand insight
     if (r.ai_summary) renderAI(r.ai_summary);
 
     const trend = trendBuckets(o.daily);
@@ -971,7 +988,6 @@
   }
 
   // ---- AI insight ----
-  let insightRun = null;  // {id, startedAt, stage, lines}
   function setupInsight(r) {
     const why = unavailable(r);
     $('insight-unavailable').hidden = !why;
@@ -993,56 +1009,37 @@
     me.value = r.me || '';
     $('lang').value = (r.insight && r.insight.language) || storedLang() || (prefersChinese() ? 'zh' : 'en');
     $('insight-note').textContent = `Sends a sample of the messages (about 36,000 characters) and the statistics to your AI provider (${r.ai.model || 'not set'}). Takes from 15 seconds to several minutes, depending on the model.`;
-    $('generate').disabled = !!insightRun || !me.value;
     showInsightProgress();
     if (r.insight) renderInsight(r.insight, r);
     else { $('insight-result').hidden = true; $('insight-intro').hidden = false; $('generate').textContent = 'Generate insight'; }
   }
-  $('me').addEventListener('change', () => { $('generate').disabled = !!insightRun || !$('me').value; });
+  $('me').addEventListener('change', showInsightProgress);
+  $('ai-cta-go').addEventListener('click', () => { setView('insight'); $('tab-insight').focus(); });
   $('lang').addEventListener('change', () => { try { localStorage.setItem('lang', $('lang').value); } catch (e) {} });
 
-  const STAGES = [['reading', (n) => `Reading ${n ? num(n) + ' sampled' : 'the'} messages and the statistics`],
-                  ['thinking', () => 'Thinking it through'], ['writing', () => 'Writing the insight']];
-  let elapsedTimer = null;
+  function insightJob() {
+    const j = current && jobs['insight:' + current.id];
+    return j && !j.finished ? j : null;
+  }
   function showInsightProgress() {
-    const running = insightRun && current && insightRun.id === current.id;
-    $('insight-progress').hidden = !running;
-    clearInterval(elapsedTimer);
-    if (!running) return;
-    const draw = () => {
-      const now = STAGES.findIndex(([k]) => k === insightRun.stage);
-      $('stages').replaceChildren(...STAGES.map(([, label], i) =>
-        el('li', i < now ? 'done' : i === now ? 'now' : 'todo', label(insightRun.lines))));
-      const s = Math.round((Date.now() - insightRun.startedAt) / 1000);
-      $('elapsed').textContent = `· ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    };
-    draw();
-    elapsedTimer = setInterval(() => (insightRun ? draw() : clearInterval(elapsedTimer)), 1000);
+    const j = insightJob();
+    $('insight-progress').hidden = !j;
+    if (j) drawJob($('insight-job'), j, INSIGHT_STEPS, 'Generating insight');
+    $('generate').disabled = !!j || !$('me').value;
   }
 
   $('generate').addEventListener('click', async () => {
-    if (insightRun || !current) return;
-    const r = current, language = $('lang').value, me = $('me').value;
-    insightRun = { id: r.id, startedAt: Date.now(), stage: 'reading', lines: 0 };
-    $('generate').disabled = true;
+    if (!current || insightJob()) return;
+    $('generate').disabled = true;  // until the server confirms - no double start
     status('');
-    showInsightProgress();
     try {
-      await streamPost('/chat-analysis/api/insight', { id: r.id, language, me }, (ev) => {
-        if (ev.type === 'progress') { insightRun.stage = ev.stage; if (ev.lines) insightRun.lines = ev.lines; }
-        if (ev.type === 'error') throw new Error(ev.message);
-        if (ev.type === 'insight') {
-          r.insight = ev.insight; r.me = me;
-          if (current && current.id === r.id) renderInsight(ev.insight, r);
-        }
-      });
+      const res = await postJSON('/chat-analysis/api/insight', { id: current.id, language: $('lang').value, me: $('me').value });
+      if (res.error) throw new Error(res.error);
+      current.me = $('me').value;
     } catch (e) {
-      status('AI insight failed: ' + e.message, true);
-    } finally {
-      insightRun = null;
-      showInsightProgress();
-      if (current) $('generate').disabled = !$('me').value;
+      status('AI insight: ' + e.message, true);
     }
+    poll();
   });
 
   function section(title, ...children) {
@@ -1376,6 +1373,79 @@
     return res.json();
   }
 
+  async function postJSON(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                   body: body instanceof Blob ? body : JSON.stringify(body) });
+    if (!res.ok) throw new Error(res.status === 413 ? `over ${MAX_MB} MB` : res.status + ' ' + res.statusText);
+    return res.json();
+  }
+
+  // ---- Background jobs: the server runs the analysis and the AI insight; every open dashboard polls the same state ----
+  const ANALYSE_STEPS = { chat: ['Opening the chat', 'Reading messages', 'Computing statistics', 'Saving'],
+                          file: ['Downloading the export', 'Reading the export', 'Computing statistics', 'Saving'] };
+  const INSIGHT_STEPS = ['Reading the messages', 'Thinking it through', 'Writing the insight', 'Saving'];
+  let jobs = {}, pollTimer = null;
+  const seen = {};  // job key -> start time of the run this page saw in progress, to react when it finishes
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+  function drawJob(box, job, steps, title) {
+    if (!box.firstChild) {
+      box.innerHTML = '<div class="progress-row"><div class="spinner" aria-hidden="true"></div><b class="job-title"></b>' +
+        '<span class="muted small job-time"></span></div><div class="bar" role="progressbar"><i></i></div>' +
+        '<ol class="stages"></ol><p class="small muted job-detail"></p>';
+    }
+    const q = (c) => box.querySelector(c), bar = q('.bar');
+    const pct = job.progress == null ? null : Math.round(job.progress * 100);
+    q('.job-title').textContent = title;
+    q('.job-time').textContent = '· ' + clock(job.elapsed) + (pct == null ? '' : ` · ${pct}%`);
+    bar.setAttribute('aria-label', title);
+    bar.classList.toggle('indeterminate', pct == null);  // can't measure yet: show it's working, not a fake number
+    if (pct == null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
+    q('.bar i').style.width = pct == null ? '' : pct + '%';
+    const at = steps.indexOf(job.step);
+    q('.stages').replaceChildren(...steps.map((s, i) => el('li', i < at ? 'done' : i === at ? 'now' : 'todo', s)));
+    q('.job-detail').textContent = job.detail || '';
+  }
+
+  const analysing = () => !!(jobs.analyse && !jobs.analyse.finished);
+  function showJobs() {
+    const a = jobs.analyse, busy = analysing();
+    $('job').hidden = !busy;
+    if (busy) drawJob($('job'), a, ANALYSE_STEPS[a.target.startsWith('tg:') ? 'chat' : 'file'], 'Analysing ' + (a.title || 'the chat'));
+    $('run').disabled = busy || pickedChat == null;
+    document.querySelectorAll('.import').forEach((b) => { b.disabled = busy; });
+    if (current && !unavailable(current)) showInsightProgress();
+  }
+
+  function finished(j) {
+    if (j.key === 'analyse') {
+      if (j.error) { status('Analysis failed: ' + j.error, true); return; }
+      status('');
+      $('picker').hidden = true;
+      view = 'stats';
+      loadList(j.result);
+    } else if (current && j.key === 'insight:' + current.id) {
+      if (j.error) status('AI insight failed: ' + j.error, true);
+      else open(current.id);  // reload the report, now with the insight
+    }
+  }
+
+  async function poll() {
+    clearTimeout(pollTimer);
+    try {
+      const list = (await getJSON('/chat-analysis/api/jobs')).jobs;
+      jobs = Object.fromEntries(list.map((j) => [j.key, j]));
+      for (const j of list) {
+        if (!j.finished) seen[j.key] = j.started;
+        else if (seen[j.key] === j.started) { delete seen[j.key]; finished(j); }
+      }
+      showJobs();
+    } catch (e) { /* offline for a moment: try again on the next poll */ }
+    const busy = Object.values(jobs).some((j) => !j.finished);
+    pollTimer = setTimeout(poll, busy ? 1000 : document.hidden ? 15000 : 2000);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
   function remember(id) {
     const q = id ? '?id=' + encodeURIComponent(id) + (view !== 'stats' ? '&view=' + view : '') : '';
     history.replaceState(null, '', location.pathname + q);
@@ -1426,7 +1496,7 @@
   }
 
   // ---- Analyse a chat from the dashboard ----
-  let pickedChat = null, days = 30, searchTimer = null, running = false;
+  let pickedChat = null, days = 30, searchTimer = null;
   async function loadChats(q) {
     const list = $('chat-list');
     list.replaceChildren(el('div', 'muted small', 'Loading your chats…'));
@@ -1444,7 +1514,7 @@
         item.addEventListener('click', () => {
           pickedChat = c.id;
           list.querySelectorAll('.chat-item').forEach((x) => x.setAttribute('aria-selected', String(x === item)));
-          $('run').disabled = running;
+          $('run').disabled = analysing();
           $('run').textContent = c.analysed ? 'Analyse again' : 'Analyse';
         });
         list.append(item);
@@ -1456,7 +1526,7 @@
   function openPicker() {
     $('picker').hidden = false;
     $('picker').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    if (!running) { pickedChat = null; $('run').disabled = true; $('run').textContent = 'Analyse'; $('chat-search').value = ''; loadChats(''); }
+    if (!analysing()) { pickedChat = null; $('run').disabled = true; $('run').textContent = 'Analyse'; $('chat-search').value = ''; loadChats(''); }
     $('chat-search').focus({ preventScroll: true });
   }
   document.querySelectorAll('.open-picker').forEach((b) => b.addEventListener('click', openPicker));
@@ -1470,29 +1540,18 @@
     document.querySelectorAll('.period button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
   $('run').addEventListener('click', async () => {
-    if (pickedChat == null || running) return;
-    running = true;
-    $('run').disabled = true;
-    $('run-progress').hidden = false;
-    $('run-text').textContent = 'Starting…';
+    if (pickedChat == null || analysing()) return;
+    $('run').disabled = true;  // until the server confirms - no double start
     status('');
     try {
-      let id = null;
-      await streamPost('/chat-analysis/api/analyse', { chat_id: pickedChat, days }, (ev) => {
-        if (ev.type === 'progress') $('run-text').textContent = ev.text;
-        if (ev.type === 'error') throw new Error(ev.message);
-        if (ev.type === 'done') id = ev.id;
-      });
+      const res = await postJSON('/chat-analysis/api/analyse', { chat_id: pickedChat, days });
+      if (res.error) throw new Error(res.error);
       $('picker').hidden = true;
-      view = 'stats';
-      await loadList(id);
     } catch (e) {
-      status('Analysis failed: ' + e.message, true);
-    } finally {
-      running = false;
-      $('run-progress').hidden = true;
-      $('run').disabled = pickedChat == null;
+      status(e.message, true);
+      $('run').disabled = false;
     }
+    poll();
   });
 
   // ---- Import a Telegram Desktop export (result.json) ----
@@ -1508,23 +1567,17 @@
       status(`${file.name} is over ${MAX_MB} MB. Export again without photos/videos, or a shorter period.`, true);
       return;
     }
-    const buttons = document.querySelectorAll('.import');
-    buttons.forEach((b) => { b.disabled = true; });
-    status(`Importing ${file.name}… analysing can take up to a minute.`);
+    status(`Uploading ${file.name}…`);
     try {
-      const res = await fetch('/chat-analysis/api/import', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: file });
-      if (!res.ok) throw new Error(res.status === 413 ? `over ${MAX_MB} MB` : res.status + ' ' + res.statusText);
-      const r = await res.json();
+      const r = await postJSON('/chat-analysis/api/import', file);
       if (r.error) throw new Error(r.error);
       status('');
-      await loadList(r.id);
     } catch (e) {
       status('Import failed: ' + e.message, true);
     } finally {
-      buttons.forEach((b) => { b.disabled = false; });
       $('import').value = '';
     }
+    poll();
   }
   document.querySelectorAll('.import').forEach((b) => b.addEventListener('click', () => $('import').click()));
   $('import').addEventListener('change', (e) => importFile(e.target.files[0]));
@@ -1551,6 +1604,7 @@
   const params = new URLSearchParams(location.search);
   view = VIEWS.includes(params.get('view')) ? params.get('view') : 'stats';
   loadList(params.get('id'));
+  poll();
 </script>
 </body>
 </html>
