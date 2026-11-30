@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User Tracker</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e0;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;
+    --good: #008a17;
+    --track: #f0f0ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2c2c2c;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+      --good: #0aac23;
+      --track: #222222;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --grid: #262626;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --good: #0aac23;
+    --track: #222222;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .updated { color: var(--text-secondary); font-size: 12px; margin-right: auto; }
+  .range { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .range button {
+    font: inherit; font-size: 13px; padding: 6px 12px; border: 0; cursor: pointer;
+    background: var(--surface-1); color: var(--text-secondary);
+  }
+  .range button + button { border-left: 1px solid var(--border); }
+  .range button[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; background: var(--track); }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--text-secondary); }
+
+  /* Timeline */
+  .row { display: grid; grid-template-columns: minmax(80px, 160px) 1fr; gap: 12px; align-items: center; padding: 6px 0; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .lane { position: relative; height: 24px; }
+  .lane::before { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 6px; border-radius: 3px; background: var(--track); }
+  .seg {
+    position: absolute; top: 0; height: 24px; min-width: 6px; padding: 0; border: 0; background: none; cursor: default;
+  }
+  .seg::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 12px; border-radius: 4px;
+    background: var(--series-1); box-shadow: 0 0 0 1px var(--surface-1);
+  }
+  .seg:hover::after, .seg:focus-visible::after { box-shadow: 0 0 0 2px var(--text-primary); }
+  .axis { display: grid; grid-template-columns: minmax(80px, 160px) 1fr; gap: 12px; margin-top: 4px; }
+  .ticks { position: relative; height: 16px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .ticks span:first-child { transform: none; }
+  .ticks span:last-child { transform: translateX(-100%); }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  td.num, th.num { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  .status { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+  .status.on { color: var(--good); font-weight: 600; }
+  .status.on .dot { background: var(--good); }
+  .table-wrap { overflow-x: auto; }
+
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; }
+  select {
+    font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+  }
+  .muted { color: var(--text-secondary); }
+  .empty { color: var(--text-secondary); padding: 24px 0; text-align: center; }
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 10; display: none;
+    background: var(--text-primary); color: var(--surface-1);
+    padding: 6px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap;
+  }
+  @media (max-width: 520px) {
+    .row, .axis { grid-template-columns: 80px 1fr; }
+    .ticks span:nth-child(2), .ticks span:nth-child(4) { display: none; }
+    th, td { white-space: normal; padding: 8px 4px; }
+    td.num, .nowrap th, .nowrap td { white-space: nowrap; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>User Tracker</h1>
+    <span class="updated" id="updated"></span>
+    <div class="range" role="group" aria-label="Time range">
+      <button data-hours="24" aria-pressed="true">24h</button>
+      <button data-hours="72" aria-pressed="false">3d</button>
+      <button data-hours="168" aria-pressed="false">7d</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Online periods</h2>
+    <div id="timeline"></div>
+  </section>
+
+  <section class="card">
+    <h2>Summary</h2>
+    <div class="table-wrap">
+      <table class="nowrap">
+        <thead><tr>
+          <th>Name</th><th>Status</th><th class="num">Online</th><th class="num">Sessions</th>
+          <th class="num">Avg session</th><th class="num">Longest</th>
+        </tr></thead>
+        <tbody id="summary"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Sessions</h2>
+      <select id="person" aria-label="Filter by person"><option value="">Everyone</option></select>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>From</th><th>To</th><th class="num">Duration</th></tr></thead>
+        <tbody id="sessions"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+  let hours = 24;
+  try { hours = Number(localStorage.getItem('hours')) || 24; } catch (e) {}
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;  // textContent only: names come from Telegram
+    return e;
+  };
+  const fmtDur = (s) => {
+    const m = Math.round(s / 60), h = Math.floor(m / 60);
+    return h ? `${h}h ${m % 60}m` : `${m}m`;
+  };
+  const TZ = 'Asia/Singapore';  // all times in SGT
+  const fmtTime = (d, withDay) => d.toLocaleString([], withDay
+    ? { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' }
+    : { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+
+  const fmtDay = (d) => d.toLocaleString([], { timeZone: TZ, day: 'numeric', month: 'short',
+                                                hour: '2-digit', minute: '2-digit' });
+  const sameDay = (a, b) => a.toLocaleDateString('en-CA', { timeZone: TZ }) === b.toLocaleDateString('en-CA', { timeZone: TZ });
+  let lastData = null, person = '';
+
+  function renderSessions() {
+    const data = lastData, tbody = $('sessions');
+    tbody.replaceChildren();
+    const start = new Date(new Date(data.now) - data.hours * 3600e3);
+    const rows = data.users
+      .filter((u) => !person || String(u.id) === person)
+      .flatMap((u) => u.periods.map(([a, b], i) => ({
+        u, s: new Date(a), e: new Date(b),
+        ongoing: u.online_now && i === u.periods.length - 1,
+      })))
+      .sort((x, y) => y.s - x.s);
+
+    if (!rows.length) {
+      const td = el('td', 'empty', 'No sessions in this period');
+      td.colSpan = 4;
+      const tr = el('tr');
+      tr.append(td);
+      tbody.append(tr);
+      return;
+    }
+    for (const r of rows) {
+      // A session that began before the window is shown from the window start
+      const from = (r.s - start < 1000 ? 'before ' : '') + fmtDay(r.s);
+      const to = el('td');
+      if (r.ongoing) {
+        const on = el('span', 'status on');
+        on.append(el('span', 'dot'), document.createTextNode('Online now'));
+        to.append(on);
+      } else {
+        to.textContent = sameDay(r.s, r.e) ? fmtTime(r.e) : fmtDay(r.e);
+      }
+      const tr = el('tr');
+      tr.append(el('td', '', r.u.label), el('td', '', from), to, el('td', 'num', fmtDur((r.e - r.s) / 1000)));
+      tbody.append(tr);
+    }
+  }
+
+  function renderPersonFilter(users) {
+    const sel = $('person');
+    sel.replaceChildren(el('option', '', 'Everyone'));
+    sel.firstChild.value = '';
+    for (const u of users) {
+      const o = el('option', '', u.label);
+      o.value = String(u.id);
+      sel.append(o);
+    }
+    if (!users.some((u) => String(u.id) === person)) person = '';
+    sel.value = person;
+  }
+
+  function showTip(e, text) {
+    const tip = $('tooltip');
+    tip.textContent = text;
+    tip.style.display = 'block';
+    const r = e.target.getBoundingClientRect();
+    const x = Math.min(Math.max(8, r.left + r.width / 2 - tip.offsetWidth / 2), innerWidth - tip.offsetWidth - 8);
+    tip.style.left = x + 'px';
+    tip.style.top = (r.top - tip.offsetHeight - 6) + 'px';
+  }
+  const hideTip = () => { $('tooltip').style.display = 'none'; };
+
+  function render(data) {
+    const now = new Date(data.now), start = new Date(now - data.hours * 3600e3);
+    const span = now - start, multiDay = data.hours > 24;
+    const pct = (d) => ((d - start) / span) * 100;
+
+    $('updated').textContent = 'Updated ' + fmtTime(now) + ' SGT · refreshes every minute';
+
+    const timeline = $('timeline'), summary = $('summary');
+    timeline.replaceChildren();
+    summary.replaceChildren();
+
+    if (!data.users.length) {
+      timeline.append(el('div', 'empty', 'Nobody tracked yet. Send /add @username to your bot.'));
+      $('sessions').replaceChildren();
+      return;
+    }
+
+    for (const u of data.users) {
+      const row = el('div', 'row');
+      const lane = el('div', 'lane');
+      lane.setAttribute('aria-label', `${u.label}: online ${fmtDur(u.online_seconds)}`);
+      for (const [a, b] of u.periods) {
+        const s = new Date(a), e = new Date(b);
+        const seg = el('button', 'seg');
+        seg.style.left = pct(s) + '%';
+        seg.style.width = (pct(e) - pct(s)) + '%';
+        const text = `${u.label}: ${fmtTime(s, multiDay)} – ${fmtTime(e, multiDay)} · ${fmtDur((e - s) / 1000)}`;
+        seg.setAttribute('aria-label', text);
+        seg.addEventListener('mouseenter', (ev) => showTip(ev, text));
+        seg.addEventListener('focus', (ev) => showTip(ev, text));
+        seg.addEventListener('mouseleave', hideTip);
+        seg.addEventListener('blur', hideTip);
+        lane.append(seg);
+      }
+      row.append(el('div', 'name', u.label), lane);
+      timeline.append(row);
+
+      const tr = el('tr');
+      const status = el('span', 'status' + (u.online_now ? ' on' : ''));
+      status.append(el('span', 'dot'), document.createTextNode(
+        u.online_now ? 'Online now' : u.last_seen ? 'Last seen ' + fmtTime(new Date(u.last_seen), true) : 'No data yet'));
+      const tdStatus = el('td'); tdStatus.append(status);
+      const lengths = u.periods.map(([a, b]) => (new Date(b) - new Date(a)) / 1000);
+      const n = lengths.length;
+      tr.append(el('td', '', u.label), tdStatus,
+        el('td', 'num', fmtDur(u.online_seconds)), el('td', 'num', String(n)),
+        el('td', 'num' + (n ? '' : ' muted'), n ? fmtDur(u.online_seconds / n) : '–'),
+        el('td', 'num' + (n ? '' : ' muted'), n ? fmtDur(Math.max(...lengths)) : '–'));
+      summary.append(tr);
+    }
+
+    lastData = data;
+    renderPersonFilter(data.users);
+    renderSessions();
+
+    // Time axis: 5 ticks across the window
+    const axis = el('div', 'axis'), ticks = el('div', 'ticks');
+    for (let i = 0; i <= 4; i++) {
+      const t = el('span', '', i === 4 ? 'now' : fmtTime(new Date(+start + span * i / 4), multiDay));
+      t.style.left = (i * 25) + '%';
+      ticks.append(t);
+    }
+    axis.append(el('div'), ticks);
+    timeline.append(axis);
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('/user-tracker/api/data?hours=' + hours, { cache: 'no-store' });
+      if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+      render(await res.json());
+    } catch (e) {
+      $('updated').textContent = 'Could not load data (' + e.message + ')';
+    }
+  }
+
+  document.querySelectorAll('.range button').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.hours) === hours));
+    b.addEventListener('click', () => {
+      hours = Number(b.dataset.hours);
+      try { localStorage.setItem('hours', hours); } catch (e) {}
+      document.querySelectorAll('.range button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      load();
+    });
+  });
+
+  $('person').addEventListener('change', (e) => { person = e.target.value; renderSessions(); });
+
+  load();
+  setInterval(load, 60000);
+</script>
+</body>
+</html>
