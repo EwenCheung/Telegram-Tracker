@@ -68,6 +68,13 @@
     border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
   }
   button.action { cursor: pointer; }
+  button.action:disabled { opacity: .55; cursor: progress; }
+  button.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; }
+  .status { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; background: var(--surface-1); border: 1px solid var(--border); font-size: 13px; }
+  .status.error { border-color: var(--danger); color: var(--danger); }
+  .howto { max-width: 460px; margin: 16px auto 0; text-align: left; color: var(--text-secondary); font-size: 13px; }
+  .howto ol { margin: 6px 0 0; padding-left: 20px; }
+  body.dragging main { outline: 2px dashed var(--series-1); outline-offset: -8px; border-radius: 12px; }
   button.danger { color: var(--danger); }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
   .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--text-secondary); }
@@ -167,11 +174,25 @@
     <h1>Chat Analysis</h1>
     <select id="report" aria-label="Saved analysis"></select>
     <button class="action danger" id="delete" type="button">Delete</button>
+    <button class="action primary import" type="button">Import chat</button>
+    <input type="file" id="import" accept=".json,application/json" hidden>
   </header>
   <p class="meta" id="meta"></p>
+  <p class="status" id="status" role="status" hidden></p>
 
   <div class="empty" id="empty" hidden>
-    No saved analyses yet.<br>Send <b>/analyse</b> to your bot, or send it a chat export (<b>result.json</b> from Telegram Desktop).
+    <p>No saved analyses yet.</p>
+    <button class="action primary import" type="button">Import a chat export</button>
+    <p class="small">or drop <b>result.json</b> anywhere on this page · or send <b>/analyse</b> to your bot</p>
+    <div class="howto">
+      <b>Export a chat from Telegram Desktop</b>
+      <ol>
+        <li>Open the chat → <b>⋮</b> (top right) → <b>Export chat history</b></li>
+        <li>Untick photos, videos and files - only the messages are needed</li>
+        <li>Format: <b>Machine-readable JSON</b> → <b>Export</b></li>
+        <li>Import the <b>result.json</b> from the export folder (up to 25 MB)</li>
+      </ol>
+    </div>
   </div>
 
   <div id="content" hidden>
@@ -687,6 +708,47 @@
     sel.value = list.some((x) => x.id === preferred) ? preferred : list[0].id;
     open(sel.value);
   }
+
+  // ---- Import a Telegram Desktop export (result.json) ----
+  const MAX_MB = 25;
+  function status(text, error) {
+    $('status').textContent = text;
+    $('status').hidden = !text;
+    $('status').classList.toggle('error', !!error);
+  }
+  async function importFile(file) {
+    if (!file) return;
+    if (file.size > MAX_MB * 2 ** 20) {
+      status(`${file.name} is over ${MAX_MB} MB. Export again without photos/videos, or a shorter period.`, true);
+      return;
+    }
+    const buttons = document.querySelectorAll('.import');
+    buttons.forEach((b) => { b.disabled = true; });
+    status(`Importing ${file.name}… analysing can take up to a minute.`);
+    try {
+      const res = await fetch('/chat-analysis/api/import', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: file });
+      if (!res.ok) throw new Error(res.status === 413 ? `over ${MAX_MB} MB` : res.status + ' ' + res.statusText);
+      const r = await res.json();
+      if (r.error) throw new Error(r.error);
+      status('');
+      await loadList(r.id);
+    } catch (e) {
+      status('Import failed: ' + e.message, true);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      $('import').value = '';
+    }
+  }
+  document.querySelectorAll('.import').forEach((b) => b.addEventListener('click', () => $('import').click()));
+  $('import').addEventListener('change', (e) => importFile(e.target.files[0]));
+  addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+  addEventListener('drop', (e) => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    importFile(e.dataTransfer.files[0]);
+  });
 
   $('report').addEventListener('change', (e) => open(e.target.value));
   $('delete').addEventListener('click', async () => {
