@@ -14,11 +14,11 @@ Tools for managing your Telegram account, controlled from your own Telegram bot,
 | **User tracker** | Records when chosen people go online and offline. `/add @someone` in the bot (or add them on the dashboard), and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
 | **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
 
-**Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker-2/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker-2/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
+**Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
 
 Only you can control the bot. All times are Singapore Time (SGT).
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/EwenCheung/Telegram-Tracker-2)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/EwenCheung/Telegram-Tracker)
 
 > Do steps 1 and 2 before clicking this button - Render will ask for values you get there.
 
@@ -51,8 +51,8 @@ Setting it up again (new bot, deleted Render app)? Start with [Starting over](#s
 This is where you log in to Telegram. You need [Python 3.8+](https://www.python.org/downloads/).
 
 ```bash
-git clone https://github.com/EwenCheung/Telegram-Tracker-2.git
-cd Telegram-Tracker-2
+git clone https://github.com/EwenCheung/Telegram-Tracker.git
+cd Telegram-Tracker
 
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
@@ -75,7 +75,7 @@ python main.py                     # creates the local database automatically
 ```
 
 When asked:
-1. **Phone** → your phone number with country code, e.g. `+6591234567` (not the bot token)
+1. **Phone** → your phone number with country code, e.g. `+6591234567`
 2. **Code** → the code Telegram sends to your Telegram app (and your 2FA password if you have one)
 
 Not asked? You logged in on this computer before - the login is saved in `status-collector.session` and reused. (Delete that file to log in again, e.g. as another account.)
@@ -94,7 +94,9 @@ Press `Ctrl+C` to stop it before deploying.
    ```
    Copy the long text it prints. It is like a password for your Telegram account - don't share it.
 
-2. **Have the code in your own GitHub repo** - fork this repo (skip if it's already yours). Render deploys from it, and redeploys on every push.
+2. **Pick which repo Render deploys from.** Either works:
+   - **This repo, as is** - use the **Deploy to Render** button at the top. You get the code as it is today; your copy doesn't update when this repo changes, and you can't change the code.
+   - **Your own fork** - fork this repo first, then pick your fork in Render. Use this if you want to change the code: Render redeploys on every push to your fork.
 
 3. **Start the Blueprint.** A Blueprint is the `render.yaml` in this repo: it tells Render to create the web service *and* the database for you - you don't create either by hand.
    - Sign up / log in at [render.com](https://dashboard.render.com) with GitHub, and allow Render to access your repo (if your repo isn't listed later: *Configure GitHub* → grant access to it).
