@@ -14,11 +14,11 @@ Tools for managing your Telegram account, controlled from your own Telegram bot,
 | **User tracker** | Records when chosen people go online and offline. `/add @someone` in the bot (or add them on the dashboard), and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
 | **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
 
-**Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
+**Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker-2/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker-2/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
 
 Only you can control the bot. All times are Singapore Time (SGT).
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/EwenCheung/Telegram-Tracker)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/EwenCheung/Telegram-Tracker-2)
 
 > Do steps 1 and 2 before clicking this button - Render will ask for values you get there.
 
@@ -51,8 +51,8 @@ Setting it up again (new bot, deleted Render app)? Start with [Starting over](#s
 This is where you log in to Telegram. You need [Python 3.8+](https://www.python.org/downloads/).
 
 ```bash
-git clone https://github.com/EwenCheung/Telegram-Tracker.git
-cd Telegram-Tracker
+git clone https://github.com/EwenCheung/Telegram-Tracker-2.git
+cd Telegram-Tracker-2
 
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
