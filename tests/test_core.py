@@ -39,7 +39,19 @@ class WebTest(unittest.TestCase):
         self.assertEqual(json.loads(body), {'q': {'hours': '5'}})
         self.assertEqual(status(self.web.handle(request('/nope', 's3cret'))), 404)
         self.assertEqual(status(self.web.handle(b'\r\n\r\n')), 400)
-        self.assertIn(b'Location: /m/', self.web.handle(request('/', 's3cret')))  # one page: redirect
+
+    def test_dashboard_shell_has_a_tab_per_page(self):
+        response = self.web.handle(request('/', 's3cret'))
+        self.assertEqual(status(response), 200)
+        self.assertIn(b'[["/m/", "M"]]', response)
+        self.assertNotIn(b'"__PAGES__"', response)
+
+    def test_delete_api(self):
+        self.web.add_api('/m/api', lambda q: {'deleted': q['id']}, method='DELETE')
+        delete = request('/m/api?id=7', 's3cret').replace(b'GET', b'DELETE', 1)
+        self.assertEqual(json.loads(self.web.handle(delete).split(b'\r\n\r\n', 1)[1]), {'deleted': '7'})
+        self.assertEqual(status(self.web.handle(request('/m/api', 's3cret').replace(b'GET', b'POST', 1))), 404)
+        self.assertEqual(status(self.web.handle(request('/m/', 's3cret').replace(b'GET', b'DELETE', 1))), 404)
 
 
 class AppTest(unittest.TestCase):
@@ -55,9 +67,10 @@ class AppTest(unittest.TestCase):
                 m.setup(app)
             app.commands.attach()
         help_text = app.commands.help_text()
-        for cmd in ('/dashboard', '/add', '/remove', '/list', '/report'):
+        for cmd in ('/dashboard', '/add', '/remove', '/list', '/report', '/analyse'):
             self.assertIn(cmd, help_text)
-        self.assertIn('/user-tracker/', app.web._pages)
+        self.assertEqual(list(app.web._pages), ['/user-tracker/', '/chat-analysis/'])
+        self.assertIn('ca', app.commands._buttons)
 
 
 if __name__ == '__main__':
