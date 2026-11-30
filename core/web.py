@@ -1,18 +1,20 @@
-"""Tiny HTTP server: open /health for uptime pings, password-protected pages and JSON APIs from modules."""
+"""Tiny HTTP server: open /health for uptime pings; password-protected dashboard (one tab per module page) and JSON APIs."""
 import os
 import hmac
-import html
 import json
 import base64
 import asyncio
 import binascii
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit, parse_qsl
 
 
 def _response(status: str, body: bytes, content_type='text/plain; charset=utf-8', extra=b'') -> bytes:
     return (f'HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n'
             f'Cache-Control: no-store\r\nConnection: close\r\n').encode() + extra + b'\r\n' + body
+
+
+SHELL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dashboard.html')
 
 
 def public_url() -> Optional[str]:
@@ -29,14 +31,18 @@ class WebServer:
     def __init__(self, password: Optional[str]):
         self.password = password
         self._pages: Dict[str, tuple] = {}     # path -> (title, html file)
-        self._apis: Dict[str, Callable] = {}   # path -> fn(query: dict) -> JSON-serialisable
+        self._apis: Dict[Tuple[str, str], Callable] = {}  # (method, path) -> fn(query: dict) -> JSON-serialisable
         self._started = False
 
     def add_page(self, path: str, title: str, file: str):
         self._pages[path] = (title, file)
 
-    def add_api(self, path: str, fn: Callable[[dict], object]):
-        self._apis[path] = fn
+    def add_api(self, path: str, fn: Callable[[dict], object], method: str = 'GET'):
+        # Only GET and DELETE: a cross-site form can't send DELETE, and a cross-site fetch() of it needs a CORS
+        # preflight this server never approves - so the browser's saved password can't be abused from other sites.
+        if method not in ('GET', 'DELETE'):
+            raise ValueError('API method must be GET or DELETE')
+        self._apis[(method, path)] = fn
 
     @property
     def enabled(self) -> bool:
@@ -63,7 +69,8 @@ class WebServer:
 
         if path == '/health':
             return _response('200 OK', b'ok')
-        if method != 'GET' or (path != '/' and path not in self._pages and path not in self._apis):
+        api = self._apis.get((method, path))
+        if api is None and not (method == 'GET' and (path == '/' or path in self._pages)):
             return _response('404 Not Found', b'not found')
         if not self.password:
             return _response('403 Forbidden', b'Set DASHBOARD_PASSWORD to enable the dashboard')
@@ -71,19 +78,19 @@ class WebServer:
             return _response('401 Unauthorized', b'login required',
                              extra=b'WWW-Authenticate: Basic realm="Telegram Manager"\r\n')
 
-        if path in self._apis:
-            body = json.dumps(self._apis[path](dict(parse_qsl(url.query)))).encode()
+        if api:
+            body = json.dumps(api(dict(parse_qsl(url.query)))).encode()
             return _response('200 OK', body, 'application/json')
         if path in self._pages:
             with open(self._pages[path][1], 'rb') as f:
                 return _response('200 OK', f.read(), 'text/html; charset=utf-8')
-        return self._index()
+        return self._shell()
 
-    def _index(self) -> bytes:
-        if len(self._pages) == 1:  # one dashboard: go straight to it
-            return _response('302 Found', b'', extra=f'Location: {next(iter(self._pages))}\r\n'.encode())
-        links = ''.join(f'<li><a href="{html.escape(p)}">{html.escape(t)}</a></li>' for p, (t, _) in self._pages.items())
-        page = f'<!doctype html><meta charset="utf-8"><title>Telegram Manager</title><h1>Telegram Manager</h1><ul>{links}</ul>'
+    def _shell(self) -> bytes:
+        """The dashboard frame: one tab per module page."""
+        pages = json.dumps([[p, t] for p, (t, _) in self._pages.items()]).replace('</', '<\\/')
+        with open(SHELL, encoding='utf-8') as f:
+            page = f.read().replace('"__PAGES__"', pages)
         return _response('200 OK', page.encode(), 'text/html; charset=utf-8')
 
     async def start(self, port: int):

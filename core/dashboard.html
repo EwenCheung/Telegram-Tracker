@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram Tracker</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e0;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2c2c2c;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; flex-direction: column; height: 100dvh;
+    background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 8px 24px; padding: 0 16px;
+    background: var(--surface-1); border-bottom: 1px solid var(--border); overflow-x: auto;
+  }
+  .brand { font-weight: 600; font-size: 15px; white-space: nowrap; }
+  nav { display: flex; gap: 4px; }
+  nav a {
+    padding: 14px 10px 12px; white-space: nowrap; text-decoration: none;
+    color: var(--text-secondary); border-bottom: 2px solid transparent;
+  }
+  nav a:hover { color: var(--text-primary); }
+  nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--series-1); }
+  iframe { flex: 1; width: 100%; border: 0; background: var(--surface-0); }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Telegram Tracker</span>
+  <nav id="tabs" aria-label="Sections"></nav>
+</header>
+<iframe id="view" title="Dashboard section"></iframe>
+<script>
+  const PAGES = "__PAGES__";  // [[path, title], ...] - filled in by the server
+  const tabs = document.getElementById('tabs'), view = document.getElementById('view');
+
+  for (const [path, title] of PAGES) {
+    const a = document.createElement('a');
+    a.href = '#' + path;
+    a.textContent = title;
+    a.dataset.path = path;
+    tabs.append(a);
+  }
+
+  // The hash is the page shown in the frame, e.g. #/chat-analysis/?id=tg:123 - links and the back button work
+  function show() {
+    const target = location.hash.slice(1);
+    const page = PAGES.find(([path]) => target.startsWith(path)) || PAGES[0];
+    if (!page) return;
+    const src = target.startsWith(page[0]) ? target : page[0];
+    if (view.getAttribute('src') !== src) view.src = src;
+    for (const a of tabs.children) {
+      if (a.dataset.path === page[0]) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+    document.title = page[1] + ' · Telegram Tracker';
+  }
+  addEventListener('hashchange', show);
+  show();
+</script>
+</body>
+</html>
