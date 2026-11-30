@@ -29,10 +29,6 @@ class StatsTest(unittest.TestCase):
         total = sum((e - s).total_seconds() for s, e in stats.online_intervals(h, now - timedelta(hours=24), now))
         self.assertEqual(total, 30 * 60 + 60 * 60)
 
-    def test_report_text(self):
-        self.assertIn('No data yet', stats.report_text('@x', None, 24))
-        self.assertEqual(stats.fmt_duration(5400), '1h 30m')
-
 
 class StoreTest(unittest.TestCase):
 

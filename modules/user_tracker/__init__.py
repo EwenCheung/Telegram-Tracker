@@ -1,7 +1,9 @@
-"""user-tracker: records when chosen people go online/offline. Bot commands, reports and a dashboard.
+"""user-tracker: records when chosen people go online/offline. /add and /list in the bot; a dashboard tab with reports
+where people can also be added and removed.
 
 Settings: LOG_USER_UPDATES=true prints every change; ESCAPE_EMOJIS=true stores emoji in names as text.
 """
+import json
 import os
 from datetime import datetime
 
@@ -30,12 +32,12 @@ class UserTracker:
         self.escape_emojis = os.getenv('ESCAPE_EMOJIS', 'false').lower() == 'true'
 
         app.client.add_event_handler(self.on_status, events.UserUpdate())
-        app.command('report', 'Online report (default last 24h)', '[@username] [hours]')(self.cmd_report)
+        app.command('list', 'Who you are tracking')(self.cmd_list)
         app.command('add', 'Start tracking someone', '@username or +phone')(self.cmd_add)
-        app.command('remove', 'Stop tracking someone', '@username or +phone')(self.cmd_remove)
-        app.command('list', 'Show tracked users')(self.cmd_list)
         app.page('/user-tracker/', 'User tracker', os.path.join(HERE, 'dashboard.html'))
         app.api('/user-tracker/api/data', self.dashboard_data)
+        app.api('/user-tracker/api/track', self.api_add, method='POST')
+        app.api('/user-tracker/api/track', self.api_remove, method='DELETE')
         app.on_startup(self.on_startup)
 
     async def on_startup(self):
@@ -93,49 +95,52 @@ class UserTracker:
             })
         return {'hours': hours, 'now': datetime.now().astimezone().isoformat(), 'users': users}
 
-    # --- Bot commands ---
+    # --- Who is tracked: bot (/add, /list) and dashboard (add, remove) ---
 
-    async def _resolve(self, event, who: str):
+    async def add(self, who: str):
+        """@username, +phone or id -> (label, warning or None). Raises ValueError with a message for the user."""
+        who = (who or '').strip()
+        if not who:
+            raise ValueError('Enter an @username or a phone number like +6591234567')
         user = await self.app.resolve(who)
         if user is None:
-            await event.reply(f'Could not find {who}. Phone numbers only work for people in your contacts.')
-        return user
+            raise ValueError(f'Could not find {who}. Use their @username - phone numbers only work for your contacts.')
+        if not isinstance(user, types.User) or user.bot:
+            raise ValueError(f'{who} is a group, channel or bot - only people can be tracked.')
+        label = f'@{user.username}' if user.username else f'{user.first_name} ({user.id})'
+        self.store.track(user.id, label)
+        self.tracked[user.id] = label
+        warning = None if user.contact else ('Not in your contacts - add them in Telegram, or their online status '
+                                             'may never arrive.')
+        return label, warning
 
-    async def cmd_report(self, event, arg: str):
-        parts = arg.split()
-        hours = int(parts.pop()) if parts and parts[-1].isdigit() else 24
-        if parts:
-            u = await self._resolve(event, parts[0])
-            if u:
-                await event.reply(stats.report_text(self.tracked.get(u.id, parts[0]), self.summary(u.id, hours), hours))
-        elif self.tracked:
-            await event.reply('\n\n'.join(stats.report_text(label, self.summary(i, hours), hours)
-                                          for i, label in self.tracked.items()))
-        else:
-            await event.reply('Nobody tracked yet. Use /add')
+    def remove(self, user_id: int):
+        """Stop recording someone. Their history so far is kept."""
+        self.tracked.pop(user_id, None)
+        self.store.untrack(user_id)
 
     async def cmd_add(self, event, arg: str):
-        if not arg:
-            await event.reply('Usage: /add @username or +phone')
+        try:
+            label, warning = await self.add(arg)
+        except ValueError as e:
+            await event.reply(str(e) if arg else 'Usage: /add @username or /add +6591234567')
             return
-        u = await self._resolve(event, arg)
-        if u:
-            label = f'@{u.username}' if u.username else f'{u.first_name} ({u.id})'
-            self.store.track(u.id, label)
-            self.tracked[u.id] = label
-            warn = '' if u.contact else '\n⚠️ Not in your contacts - add them in Telegram, or no updates will arrive.'
-            await event.reply(f'Now tracking {label}{warn}')
-
-    async def cmd_remove(self, event, arg: str):
-        if not arg:
-            await event.reply('Usage: /remove @username or +phone')
-            return
-        u = await self._resolve(event, arg)
-        if u:
-            label = self.tracked.pop(u.id, f'@{u.username}' if u.username else str(u.id))
-            self.store.untrack(u.id)
-            await event.reply(f'Stopped tracking {label}')
+        await event.reply(f'Now tracking {label}' + (f'\n⚠️ {warning}' if warning else ''))
 
     async def cmd_list(self, event, arg: str):
-        await event.reply('Tracking:\n' + '\n'.join(self.tracked.values()) if self.tracked
-                          else 'Nobody tracked yet. Use /add')
+        people = '\n'.join(f'• {label}' for label in self.tracked.values())
+        await event.reply((f'Tracking {len(self.tracked)}:\n{people}' if self.tracked else 'Nobody tracked yet.')
+                          + '\n\nAdd: /add @username · Remove people and see reports: /dashboard')
+
+    async def api_add(self, query: dict, body: bytes):
+        try:
+            label, warning = await self.add(json.loads(body or b'{}').get('who', ''))
+        except ValueError as e:
+            return {'error': str(e)}
+        return {'label': label, 'warning': warning}
+
+    def api_remove(self, query: dict):
+        if not query.get('id', '').isdigit():
+            return {'error': 'Missing id'}
+        self.remove(int(query['id']))
+        return {'ok': True}

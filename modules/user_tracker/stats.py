@@ -1,6 +1,6 @@
 """Pure report logic: status history in, online periods and summaries out. No database, no Telegram."""
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from .store import TrackedUser
 
@@ -33,16 +33,3 @@ def summarize(user: TrackedUser, history: List[Tuple[bool, datetime]], now: date
         'periods': periods,
         'online_seconds': sum((e - s).total_seconds() for s, e in periods),
     }
-
-
-def fmt_duration(seconds: float) -> str:
-    h, m = divmod(int(seconds) // 60, 60)
-    return f'{h}h {m}m' if h else f'{m}m'
-
-
-def report_text(label: str, summary: Optional[dict], hours: int) -> str:
-    if summary is None:
-        return f'{label}\n  No data yet'
-    state = '🟢 online now' if summary['online_now'] else f"⚪ last seen {summary['last_seen']:%d %b %H:%M}"
-    return f"{label} - {state}\n  Online {fmt_duration(summary['online_seconds'])} in last {hours}h, " \
-           f"{len(summary['periods'])} sessions"
