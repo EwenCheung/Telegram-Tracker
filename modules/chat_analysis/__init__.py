@@ -1,12 +1,12 @@
 """chat-analysis: analyse a Telegram chat - from your account (/analyse) or an exported result.json sent to the bot.
 
-Each chat's report is saved (analysing it again replaces it) and shown on the dashboard's "Chat analysis" tab.
-Optional AI summary through any OpenAI-compatible API: AI_API_KEY, AI_MODEL, AI_BASE_URL (default: OpenAI).
+Each chat's report is saved (analysing it again replaces it) and shown on the dashboard's "Chat analysis" tab,
+together with the analysed messages, so the AI insight and Ask AI can read the chat later.
+AI features use any OpenAI-compatible API: AI_API_KEY, AI_MODEL, AI_BASE_URL (default: OpenAI) - see ai.py.
 """
 import asyncio
 import json
 import os
-import urllib.request
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
@@ -14,16 +14,13 @@ from telethon import Button, types, utils
 
 from core.db import to_datetime
 
-from . import analysis, sources
+from . import ai, analysis, sources
+from .ai import ai_summary  # noqa: F401 - part of the module's interface
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_MESSAGES = 50_000   # ponytail: sized for Render free (512 MB RAM); raise it on a bigger instance
 MAX_FILE_MB = 25        # ponytail: parsing JSON takes ~10x its size in memory; Render free has 512 MB
 RANGES = [('7 days', 7), ('30 days', 30), ('1 year', 365), ('All time', 0)]
-AI_MAX_CHARS = 24_000   # ponytail: the AI only reads the most recent messages that fit in this many characters
-AI_PROMPT = ('You summarise a Telegram chat for its owner. From the messages below, write: the main topics, notable '
-             'events, plans or decisions, the overall tone, and one line on each main participant. Use short headings '
-             'and bullet points. Be specific and only state what the messages show.')
 WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 
@@ -39,6 +36,7 @@ class ChatAnalysis:
             app.db.apply_schema(f.read())
         self._lock = asyncio.Lock()  # one analysis at a time, to stay within memory
         self._task = None
+        self._cache = (None, None)  # (report id, messages) - the last chat the AI read
 
         app.command('analyse', 'Analyse a chat', '[chat name]')(self.cmd_analyse)
         app.button('ca')(self.on_button)
@@ -48,6 +46,10 @@ class ChatAnalysis:
         app.api('/chat-analysis/api/report', self.api_report)
         app.api('/chat-analysis/api/report', self.api_delete, method='DELETE')
         app.api('/chat-analysis/api/import', self.api_import, method='POST')
+        app.api('/chat-analysis/api/insight', self.api_insight, method='POST')
+        app.api('/chat-analysis/api/ask', self.api_ask, method='POST')
+        app.api('/chat-analysis/api/conversation', self.api_conversation)
+        app.api('/chat-analysis/api/conversation', self.api_clear_conversation, method='DELETE')
 
     # --- Bot: /analyse -> pick a chat -> pick a period ---
 
@@ -126,8 +128,9 @@ class ChatAnalysis:
             if msg:
                 msgs.append(msg)
         source = 'Telegram, ' + (f'last {days} days' if days else 'all time')
+        me = str((await self.app.client.get_me()).id)
         await self._finish(say, f'tg:{chat_id}', title, isinstance(entity, types.User), source, msgs,
-                           capped=read >= MAX_MESSAGES)
+                           capped=read >= MAX_MESSAGES, me=me)
 
     async def _analyse_file(self, say, event):
         raw = await event.download_media(file=bytes)
@@ -135,24 +138,26 @@ class ChatAnalysis:
         key, title, private, msgs, capped = await loop.run_in_executor(None, parse_export, raw)
         await self._finish(say, key, title, private, 'Imported export', msgs, capped)
 
-    async def _build(self, key, title, private, source, msgs, capped, say=None) -> dict:
+    async def _build(self, key, title, private, source, msgs, capped, say=None, me=None) -> dict:
         """Analyse, add the AI summary if configured, save. Slow parts run in a thread so tracking keeps going."""
         say = say or _quiet
         await say(f'Analysing {len(msgs):,} messages…')
         loop = asyncio.get_running_loop()
         report = await loop.run_in_executor(None, analysis.analyse, msgs, private)
         report.update(title=title, source=source, capped=capped, ai_summary=None, ai_error=None)
-        if os.getenv('AI_API_KEY'):
+        report['me'] = me or guess_me(report)  # whose point of view the AI takes; changeable on the dashboard
+        if ai.enabled():
             await say('Writing AI summary…')
             try:
-                report['ai_summary'] = await loop.run_in_executor(None, ai_summary, title, msgs)
+                report['ai_summary'] = await loop.run_in_executor(None, ai.ai_summary, title, msgs)
             except Exception as e:
                 report['ai_error'] = str(e)
-        self.save(key, title, source, report)
+        packed = await loop.run_in_executor(None, sources.pack, sorted(msgs, key=lambda m: m.time))
+        self.save(key, title, source, report, packed)
         return report
 
-    async def _finish(self, say, key, title, private, source, msgs, capped):
-        report = await self._build(key, title, private, source, msgs, capped, say)
+    async def _finish(self, say, key, title, private, source, msgs, capped, me=None):
+        report = await self._build(key, title, private, source, msgs, capped, say, me)
         link = self.app.dashboard_link('/#/chat-analysis/?id=' + quote(key))
         await say(summary_text(report), buttons=[Button.url('Open full report', link)] if link else None)
 
@@ -171,13 +176,36 @@ class ChatAnalysis:
 
     # --- Saved reports ---
 
-    def save(self, key: str, title: str, source: str, report: dict):
+    def save(self, key: str, title: str, source: str, report: dict, packed: bytes = None):
+        """Save a new report (replacing this chat's old one, its messages and its Ask AI conversation)."""
         db = self.app.db
-        db.execute('DELETE FROM chat_analysis_reports WHERE id = ?', (key,))
+        self._forget(key)
         db.execute('INSERT INTO chat_analysis_reports (id, title, source, messages, created, report) '
                    'VALUES (?, ?, ?, ?, ?, ?)',
                    (key, title, source, report['overview']['messages'], datetime.now().astimezone(), json.dumps(report)))
+        if packed is not None:
+            db.execute('INSERT INTO chat_analysis_messages (id, data) VALUES (?, ?)', (key, packed))
         db.commit()
+
+    def _forget(self, key: str):
+        for table in ('chat_analysis_reports', 'chat_analysis_messages', 'chat_analysis_conversations'):
+            self.app.db.execute(f'DELETE FROM {table} WHERE id = ?', (key,))
+        if self._cache[0] == key:
+            self._cache = (None, None)
+
+    def _report(self, key: str):
+        r = self.app.db.execute('SELECT report FROM chat_analysis_reports WHERE id = ?', (key,)).fetchone()
+        return json.loads(r['report']) if r else None
+
+    def _update_report(self, key: str, report: dict):
+        self.app.db.execute('UPDATE chat_analysis_reports SET report = ? WHERE id = ?', (json.dumps(report), key))
+        self.app.db.commit()
+
+    def _messages(self, key: str):
+        if self._cache[0] != key:
+            r = self.app.db.execute('SELECT data FROM chat_analysis_messages WHERE id = ?', (key,)).fetchone()
+            self._cache = (key, sources.unpack(r['data']) if r else None)
+        return self._cache[1]
 
     def api_list(self, query: dict):
         rows = self.app.db.execute('SELECT id, title, source, messages, created FROM chat_analysis_reports '
@@ -190,12 +218,81 @@ class ChatAnalysis:
                                 (query.get('id', ''),)).fetchone()
         if r is None:
             return {'error': 'Report not found'}
-        return {**json.loads(r['report']), 'created': to_datetime(r['created']).isoformat()}
+        stored = self.app.db.execute('SELECT 1 FROM chat_analysis_messages WHERE id = ?', (query['id'],)).fetchone()
+        return {**json.loads(r['report']), 'created': to_datetime(r['created']).isoformat(),
+                'has_messages': stored is not None, 'ai': {'enabled': ai.enabled(), 'model': os.getenv('AI_MODEL')}}
 
     def api_delete(self, query: dict):
-        self.app.db.execute('DELETE FROM chat_analysis_reports WHERE id = ?', (query.get('id', ''),))
+        self._forget(query.get('id', ''))
         self.app.db.commit()
         return {'ok': True}
+
+    # --- AI insight and Ask AI (streamed to the dashboard as JSON lines) ---
+
+    def _ai_inputs(self, body: bytes):
+        """POST body -> (request, report id, report, messages, me); raises ValueError with a message for the user."""
+        if not ai.enabled():
+            raise ValueError('AI is off. Set AI_API_KEY and AI_MODEL (on Render: Environment), then redeploy.')
+        request = json.loads(body or b'{}')
+        key = str(request.get('id', ''))
+        report, msgs = self._report(key), self._messages(key)
+        if report is None:
+            raise ValueError('Report not found')
+        if msgs is None:
+            raise ValueError('This analysis was made before AI features existed. Analyse or import the chat again.')
+        me = request.get('me') or report.get('me')
+        if me and me != report.get('me'):  # the user picked who they are: remember it
+            report['me'] = me
+            self._update_report(key, report)
+        return request, key, report, msgs, me
+
+    async def api_insight(self, query: dict, body: bytes):
+        try:
+            request, key, report, msgs, me = self._ai_inputs(body)
+            language = request.get('language') if request.get('language') in ai.LANGUAGES else 'en'
+            async for event in ai.insight_stream(report, msgs, me, language):
+                if event['type'] == 'insight':
+                    report = self._report(key) or report
+                    report['insight'] = {**event['insight'], 'language': language, 'me': me, 'model': ai.model(),
+                                         'created': datetime.now().astimezone().isoformat()}
+                    self._update_report(key, report)
+                    event = {'type': 'insight', 'insight': report['insight']}
+                yield event
+        except Exception as e:
+            yield {'type': 'error', 'message': str(e)}
+
+    def _conversation(self, key: str) -> list:
+        r = self.app.db.execute('SELECT messages FROM chat_analysis_conversations WHERE id = ?', (key,)).fetchone()
+        return json.loads(r['messages']) if r else []
+
+    def api_conversation(self, query: dict):
+        return {'messages': self._conversation(query.get('id', ''))}
+
+    def api_clear_conversation(self, query: dict):
+        self.app.db.execute('DELETE FROM chat_analysis_conversations WHERE id = ?', (query.get('id', ''),))
+        self.app.db.commit()
+        return {'ok': True}
+
+    async def api_ask(self, query: dict, body: bytes):
+        try:
+            request, key, report, msgs, me = self._ai_inputs(body)
+            question = str(request.get('question', '')).strip()[:4000]
+            if not question:
+                raise ValueError('Ask a question')
+            history, steps = self._conversation(key), []
+            async for event in ai.ask_stream(report, msgs, me, history, question):
+                if event['type'] == 'tool':
+                    steps.append(event['label'])
+                if event['type'] == 'done':
+                    history += [{'role': 'user', 'content': question},
+                                {'role': 'assistant', 'content': event['answer'] or '(no answer)', 'steps': steps}]
+                    self.app.db.execute('DELETE FROM chat_analysis_conversations WHERE id = ?', (key,))
+                    self.app.db.execute('INSERT INTO chat_analysis_conversations (id, messages) VALUES (?, ?)',
+                                        (key, json.dumps(history[-100:])))
+                    self.app.db.commit()
+                yield event
+        except Exception as e:
+            yield {'type': 'error', 'message': str(e)}
 
 
 BUSY = 'Another analysis is still running - try again when it finishes.'
@@ -203,6 +300,12 @@ BUSY = 'Another analysis is still running - try again when it finishes.'
 
 async def _quiet(*args, **kwargs):
     pass
+
+
+def guess_me(report: dict):
+    """In an imported private chat, the export is named after the other person - so "me" is the one who isn't."""
+    others = [m['id'] for m in report['members'] if m['name'] != report['title']]
+    return others[0] if report['private'] and len(report['members']) == 2 and len(others) == 1 else None
 
 
 def parse_export(raw: bytes):
@@ -246,28 +349,6 @@ def summary_text(r: dict) -> str:
     if r['ai_error']:
         lines.append(f"⚠️ AI summary failed: {r['ai_error']}")
     elif r['ai_summary']:
-        lines.append('🤖 AI summary is in the full report')
+        lines.append('✨ Open the full report for the AI summary, a candid AI insight, and Ask AI')
     return '\n'.join(lines)
 
-
-def ai_summary(title: str, msgs) -> str:
-    """Summary from any OpenAI-compatible chat-completions API. Sends the most recent messages to that provider."""
-    model = os.getenv('AI_MODEL')
-    if not model:
-        raise ValueError('set AI_MODEL next to AI_API_KEY')
-    lines, size = [], 0
-    for m in sorted(msgs, key=lambda m: m.time, reverse=True):
-        if m.text:
-            line = f'[{m.time:%Y-%m-%d %H:%M}] {m.name}: {m.text}'
-            size += len(line) + 1
-            if size > AI_MAX_CHARS:
-                break
-            lines.append(line)
-    body = {'model': model, 'messages': [
-        {'role': 'system', 'content': AI_PROMPT},
-        {'role': 'user', 'content': f'Chat: {title}\n\n' + '\n'.join(reversed(lines))}]}
-    base = os.getenv('AI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
-    request = urllib.request.Request(base + '/chat/completions', json.dumps(body).encode(), {
-        'Authorization': 'Bearer ' + os.environ['AI_API_KEY'], 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.load(response)['choices'][0]['message']['content'].strip()
