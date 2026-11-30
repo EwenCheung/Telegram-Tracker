@@ -27,9 +27,9 @@ Only you can control the bot. All times are Singapore Time (SGT).
 1. [Get your keys](#1-get-your-keys) - Telegram API ID/hash + a bot
 2. [Run it on your computer once](#2-run-it-on-your-computer-once) - log in to Telegram
 3. [Deploy to Render](#3-deploy-to-render) - runs 24/7
-4. [Set the dashboard password](#4-set-the-dashboard-password)
+4. [Open the dashboard](#4-open-the-dashboard)
 5. [Keep it awake with UptimeRobot](#5-keep-it-awake-with-uptimerobot)
-6. [Start tracking](#6-start-tracking)
+6. [Use it](#6-use-it) - 4 bot commands, everything else on the dashboard
 
 Setting it up again (new bot, deleted Render app)? Start with [Starting over](#starting-over).
 
@@ -67,6 +67,7 @@ API_ID=12345678
 API_HASH=0123456789abcdef0123456789abcdef
 BOT_TOKEN=123456789:AAH...
 ```
+Optional - for the AI insight and Ask AI, also fill in the three `AI_...` lines at the bottom (remove the `#` in front). See [AI features](#ai-features-optional). You can add them later.
 
 Then:
 ```bash
@@ -110,7 +111,7 @@ Press `Ctrl+C` to stop it before deploying.
    | `BOT_TOKEN` | from step 1 |
    | `SESSION_STRING` | the text from `export_session.py` |
    | `DASHBOARD_PASSWORD` | make up a strong password (for the web dashboard) |
-   | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI summary in chat analysis ([details](#analyse-a-chat)). Leave blank to skip; you can add them later under *Environment* |
+   | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | *optional* - AI summary, AI insight and Ask AI ([details](#ai-features-optional)). `AI_BASE_URL` is only needed for providers other than OpenAI. Leave all three blank to skip; you can add them later under *Environment* |
 
    Everything else (`PYTHON_VERSION`, `DB_TYPE`, `DATABASE_URL`) is filled in by the Blueprint - leave it. `DATABASE_URL` is wired to the new database automatically.
 
@@ -126,15 +127,11 @@ Your app URL looks like `https://telegram-tracker-xxxx.onrender.com` (shown at t
 
 ---
 
-## 4. Set the dashboard password
+## 4. Open the dashboard
 
-Skip this if you already filled in `DASHBOARD_PASSWORD` in step 3.
+Open your app URL (or send `/dashboard` to your bot and tap the button) → log in with **any username** and your `DASHBOARD_PASSWORD`. Works on your phone too.
 
-1. In Render, open your **telegram-tracker** service → **Environment**
-2. **Add Environment Variable**: key `DASHBOARD_PASSWORD`, value = a strong password
-3. Click **Save, rebuild, and deploy**
-
-Open your app URL → log in with **any username** and that password.
+Left `DASHBOARD_PASSWORD` blank in step 3? The dashboard stays off until you set it: Render → your **telegram-tracker** service → **Environment** → **Add Environment Variable** `DASHBOARD_PASSWORD` = a strong password → **Save, rebuild, and deploy**.
 
 | URL | What it is |
 |---|---|
@@ -165,7 +162,7 @@ Render's free tier **sleeps after 15 minutes without visits**, and while it slee
 
 ---
 
-## 6. Start tracking
+## 6. Use it
 
 The bot has just four commands (it only answers you - the account you logged in with):
 
@@ -186,7 +183,7 @@ The bot has just four commands (it only answers you - the account you logged in 
 ### Someone not showing up?
 
 Telegram only shares someone's online status if:
-- they're **in your Telegram contacts** (the bot warns you after `/add` if they're not), and
+- they're **in your Telegram contacts** (the bot and the dashboard warn you when you add someone who isn't), and
 - their *Privacy → Last seen & online* setting lets you see it.
 
 Nobody can see the status of people who hide it - that's Telegram's rule, not this app's.
@@ -199,7 +196,7 @@ Nobody can see the status of people who hide it - that's Telegram's rule, not th
 
 **Import a chat export instead** - useful for chats you've left, or exports someone sent you:
 1. In Telegram Desktop open the chat → **⋮** → **Export chat history** → untick photos/videos/files → format **Machine-readable JSON** → **Export**
-2. On the dashboard's **Chat analysis** tab click **Import chat** (or drop the file on the page) and pick the `result.json` - or send that file to your bot
+2. On the dashboard's **Chat analysis** tab click **Import** (or drop the file on the page) and pick the `result.json` - or send that file to your bot
 
 Files up to 25 MB (about 80,000 messages).
 
@@ -225,12 +222,15 @@ What the report shows - private chats get the relationship view, groups get rank
 
 Up to 50,000 messages per analysis (the most recent), to fit Render's free memory.
 
-**AI summary (optional):** works with any OpenAI-compatible API (OpenAI, OpenRouter, Groq, DeepSeek, a local Ollama, …). Add to `.env` (or Render → *Environment*):
+### AI features (optional)
+
+The AI summary, ✨ AI insight and 💬 Ask AI work with any OpenAI-compatible API (OpenAI, OpenRouter, Groq, DeepSeek, a local Ollama, a university or company AI gateway, …). Set three values - in `.env` on your computer, and under *Environment* on Render (then *Save, rebuild, and deploy*):
 ```
-AI_API_KEY=sk-...
-AI_MODEL=gpt-4o-mini                  # any model your provider offers
-AI_BASE_URL=https://api.openai.com/v1 # leave out for OpenAI
+AI_API_KEY=sk-...                     # your provider's API key
+AI_MODEL=gpt-4o-mini                  # a chat model your provider offers
+AI_BASE_URL=https://api.openai.com/v1 # your provider's API address, ending in /v1 - leave out for OpenAI
 ```
+Without `AI_API_KEY` the reports still work; the AI tabs just explain how to turn them on.
 Which model? Tested on SoCLaaS: `qwen3.8:27b` gives the sharpest insight but thinks for 3-6 minutes; `gpt-oss-120b` takes ~20 seconds and is a bit shallower. Ask AI is fast with both. Any model you use must support tool calling for Ask AI.
 
 > **Privacy:** the AI features send messages to that provider - the summary sends the most recent ~24,000 characters, the insight a ~36,000-character sample across the whole chat, and Ask AI whatever its searches find. Without `AI_API_KEY` nothing leaves your server.
@@ -255,12 +255,13 @@ To set everything up again from scratch (e.g. a new bot or a new Render app). Th
    - the **telegram-tracker-db** database: open it → *Settings* → **Delete Database** (only one free Postgres is allowed per workspace)
    - the old Blueprint: **Blueprints** (left menu) → open it → **Delete Blueprint**
 2. **Old bot** (optional): in [@BotFather](https://t.me/BotFather) send `/deletebot` and pick it. Then `/newbot` for a new token (step 1).
-3. **On your computer**, in the project folder:
+3. **On your computer**, in the project folder (no need to clone again):
+   - `git pull` to get the latest version, then `pip install -r requirements.txt`
+   - **keep your `.env`** - don't run `cp .env.example .env` again, it would overwrite your keys. Just put the new `BOT_TOKEN` in it
    - delete `bot.session` if it exists - it belongs to the old bot, and would stop the new token from being used
    - keep `status-collector.session` (your Telegram login) to skip the phone login, or delete it to log in again
-   - put the new `BOT_TOKEN` in `.env`
-4. Follow steps [2](#2-run-it-on-your-computer-once) to [6](#6-start-tracking) again, including a fresh `export_session.py` for `SESSION_STRING`.
-5. Re-add the people to track with `/add`.
+4. Run `python main.py`, check the new bot answers `/start`, stop it with `Ctrl+C` - then follow steps [3](#3-deploy-to-render) to [6](#6-use-it), including a fresh `export_session.py` for `SESSION_STRING`.
+5. Re-add the people to track - on the dashboard's **User tracker** tab, or with `/add`.
 
 ### Dashboard on your computer (optional)
 
@@ -284,9 +285,9 @@ DASHBOARD_PASSWORD=pick-a-strong-password
 | `PORT` | - | Web port for the dashboard and `/health` (Render sets it) |
 | `LOG_USER_UPDATES` | `false` | user-tracker: print `✅ Name` / `❌ Name` on every change |
 | `ESCAPE_EMOJIS` | `false` | user-tracker: store emoji in names as text |
-| `AI_API_KEY` | - | chat-analysis: key for the AI summary. Unset = no AI summary |
-| `AI_MODEL` | - | chat-analysis: model name, e.g. `gpt-4o-mini` |
-| `AI_BASE_URL` | `https://api.openai.com/v1` | chat-analysis: any OpenAI-compatible API |
+| `AI_API_KEY` | - | chat-analysis: API key for the AI summary, AI insight and Ask AI. Unset = AI off |
+| `AI_MODEL` | - | chat-analysis: model name, e.g. `gpt-4o-mini` (must support tool calling for Ask AI) |
+| `AI_BASE_URL` | `https://api.openai.com/v1` | chat-analysis: any OpenAI-compatible API, ending in `/v1` |
 
 ---
 
@@ -309,8 +310,9 @@ modules/
     schema.sql            its tables (created automatically)
     dashboard.html        its dashboard page
   chat_analysis/          /analyse and chat-export import
-    __init__.py           bot flow, saved reports, AI summary
+    __init__.py           bot flow, dashboard APIs, saved reports
     analysis.py           the metrics (pure functions)
+    ai.py                 AI summary, AI insight, Ask AI (chatbot + its search tools)
     sources.py            Telegram messages / result.json -> one message format
     schema.sql, dashboard.html
 tests/                    python -m unittest
@@ -357,9 +359,9 @@ def setup(app):
 
 Then enable it in `modules/__init__.py`:
 ```python
-from modules import user_tracker, message_stats
+from modules import chat_analysis, message_stats, user_tracker
 
-MODULES = [user_tracker, message_stats]
+MODULES = [user_tracker, chat_analysis, message_stats]
 ```
 
 Rules of thumb:
