@@ -40,7 +40,8 @@ class WebServer:
         self._pages[path] = (title, file)
 
     def add_api(self, path: str, fn: Callable, method: str = 'GET'):
-        """fn(query) for GET/DELETE, fn(query, body) for POST; may be async. Returns a JSON-serialisable value.
+        """fn(query) for GET/DELETE, fn(query, body) for POST. Returns a JSON-serialisable value, or is async, or is an
+        async generator - then each yielded value is streamed as one JSON line (NDJSON) as soon as it's ready.
 
         Safe from other websites using the browser's saved password: a cross-site form can't send DELETE or a JSON
         body, and a cross-site fetch() of either needs a CORS preflight this server never approves.
@@ -61,8 +62,11 @@ class WebServer:
             return False
         return scheme.lower() == 'basic' and hmac.compare_digest(password, self.password)
 
-    async def handle(self, request: bytes, read_body: Optional[Callable[[int], Awaitable[bytes]]] = None) -> bytes:
-        """Raw HTTP request head -> raw HTTP response. read_body(n) reads a POST body, only once logged in."""
+    async def handle(self, request: bytes, read_body: Optional[Callable[[int], Awaitable[bytes]]] = None):
+        """Raw HTTP request head -> raw HTTP response (bytes, or an async iterator of bytes when streaming).
+
+        read_body(n) reads a POST body; it's only called once the request is logged in.
+        """
         lines = request.decode('latin-1').split('\r\n')
         try:
             method, target, _ = lines[0].split(' ', 2)
@@ -95,6 +99,8 @@ class WebServer:
                 result = api(query, await read_body(length) if read_body and length else b'')
             else:
                 result = api(query)
+            if inspect.isasyncgen(result):
+                return self._stream(result)
             if inspect.isawaitable(result):
                 result = await result
             return _response('200 OK', json.dumps(result).encode(), 'application/json')
@@ -102,6 +108,16 @@ class WebServer:
             with open(self._pages[path][1], 'rb') as f:
                 return _response('200 OK', f.read(), 'text/html; charset=utf-8')
         return self._shell()
+
+    @staticmethod
+    async def _stream(items):
+        yield (b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nCache-Control: no-store\r\n'
+               b'X-Accel-Buffering: no\r\nConnection: close\r\n\r\n')
+        try:
+            async for item in items:
+                yield json.dumps(item).encode() + b'\n'
+        finally:
+            await items.aclose()
 
     def _shell(self) -> bytes:
         """The dashboard frame: one tab per module page."""
@@ -118,8 +134,17 @@ class WebServer:
             try:
                 request = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), timeout=10)
                 read_body = lambda n: asyncio.wait_for(reader.readexactly(n), timeout=300)  # noqa: E731
-                writer.write(await self.handle(request, read_body))
-                await writer.drain()
+                response = await self.handle(request, read_body)
+                if isinstance(response, bytes):
+                    writer.write(response)
+                    await writer.drain()
+                else:  # streamed: send each chunk as it comes; stops if the browser goes away
+                    try:
+                        async for chunk in response:
+                            writer.write(chunk)
+                            await writer.drain()
+                    finally:
+                        await response.aclose()
             except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
                 pass
             except Exception as e:  # a module's API failed: answer instead of dropping the connection
