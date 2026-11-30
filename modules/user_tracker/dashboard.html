@@ -16,6 +16,7 @@
     --series-1: #257de0;
     --good: #008a17;
     --track: #f0f0ee;
+    --danger: #c0392b;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -29,6 +30,7 @@
       --series-1: #338ced;
       --good: #0aac23;
       --track: #222222;
+      --danger: #eb6263;
     }
   }
   :root[data-theme="dark"] {
@@ -42,9 +44,11 @@
     --series-1: #338ced;
     --good: #0aac23;
     --track: #222222;
+    --danger: #eb6263;
   }
 
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0;
     background: var(--surface-0);
@@ -106,6 +110,34 @@
   }
   .muted { color: var(--text-secondary); }
   .empty { color: var(--text-secondary); padding: 24px 0; text-align: center; }
+
+  /* People: add / remove */
+  .add-form { display: flex; gap: 8px; }
+  .add-form input {
+    flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
+  }
+  .add-form input:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
+  .action {
+    font: inherit; font-size: 13px; font-weight: 600; padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--series-1); background: var(--series-1); color: #fff; white-space: nowrap;
+  }
+  .action:disabled { opacity: .6; cursor: progress; }
+  .msg-line { margin: 10px 0 0; font-size: 13px; }
+  .msg-line.error { color: var(--danger); }
+  .people { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .person {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 2px 2px 12px; border-radius: 999px;
+    background: var(--track); max-width: 100%;
+  }
+  .person .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person.on .dot { background: var(--good); }
+  .person button {
+    flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; cursor: pointer; font-size: 16px; line-height: 1;
+    background: none; color: var(--text-secondary);
+  }
+  .person button:hover, .person button:focus-visible { background: var(--surface-1); color: var(--danger); }
+  .hint { margin: 12px 0 0; font-size: 12px; color: var(--text-secondary); }
   .tooltip {
     position: fixed; pointer-events: none; z-index: 10; display: none;
     background: var(--text-primary); color: var(--surface-1);
@@ -130,6 +162,17 @@
       <button data-hours="168" aria-pressed="false">7d</button>
     </div>
   </header>
+
+  <section class="card" aria-labelledby="people-title">
+    <div class="card-head"><h2 id="people-title">People you track</h2><span class="muted" id="people-count"></span></div>
+    <form class="add-form" id="add-form">
+      <input id="who" placeholder="@username or +6591234567" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Who to track">
+      <button class="action" type="submit" id="add-btn">Add</button>
+    </form>
+    <p class="msg-line" id="add-msg" role="status" hidden></p>
+    <div class="people" id="people"></div>
+    <p class="hint">Online status only arrives for people whose <i>Last seen &amp; online</i> privacy setting lets you see it. Removing someone stops recording; what was recorded is kept.</p>
+  </section>
 
   <section class="card">
     <h2>Online periods</h2>
@@ -251,7 +294,63 @@
   }
   const hideTip = () => { $('tooltip').style.display = 'none'; };
 
+  function renderPeople(users) {
+    const box = $('people');
+    box.replaceChildren();
+    $('people-count').textContent = users.length ? users.length + (users.length === 1 ? ' person' : ' people') : '';
+    for (const u of users) {
+      const chip = el('span', 'person' + (u.online_now ? ' on' : ''));
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.title = remove.ariaLabel = 'Stop tracking ' + u.label;
+      remove.addEventListener('click', async () => {
+        if (!confirm(`Stop tracking ${u.label}? What was recorded so far is kept.`)) return;
+        remove.disabled = true;
+        try {
+          const res = await fetch('/user-tracker/api/track?id=' + encodeURIComponent(u.id), { method: 'DELETE' });
+          if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+          showMsg(`Stopped tracking ${u.label}.`);
+        } catch (e) {
+          showMsg('Could not remove: ' + e.message, true);
+        }
+        load();
+      });
+      chip.append(el('span', 'dot'), el('span', 'label', u.label), remove);
+      chip.title = u.online_now ? 'Online now' : '';
+      box.append(chip);
+    }
+  }
+
+  function showMsg(text, error) {
+    $('add-msg').textContent = text;
+    $('add-msg').hidden = !text;
+    $('add-msg').classList.toggle('error', !!error);
+  }
+
+  $('add-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const who = $('who').value.trim();
+    if (!who) { $('who').focus(); return; }
+    $('add-btn').disabled = true;
+    showMsg('Looking up ' + who + '…');
+    try {
+      const res = await fetch('/user-tracker/api/track', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who }) });
+      if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+      const r = await res.json();
+      if (r.error) throw new Error(r.error);
+      showMsg(`Now tracking ${r.label}.` + (r.warning ? ' ⚠️ ' + r.warning : ''), !!r.warning);
+      $('who').value = '';
+      load();
+    } catch (err) {
+      showMsg(err.message, true);
+    } finally {
+      $('add-btn').disabled = false;
+    }
+  });
+
   function render(data) {
+    renderPeople(data.users);
     const now = new Date(data.now), start = new Date(now - data.hours * 3600e3);
     const span = now - start, multiDay = data.hours > 24;
     const pct = (d) => ((d - start) / span) * 100;
@@ -263,7 +362,7 @@
     summary.replaceChildren();
 
     if (!data.users.length) {
-      timeline.append(el('div', 'empty', 'Nobody tracked yet. Send /add @username to your bot.'));
+      timeline.append(el('div', 'empty', 'Nobody tracked yet - add someone above, or send /add @username to your bot.'));
       $('sessions').replaceChildren();
       return;
     }
