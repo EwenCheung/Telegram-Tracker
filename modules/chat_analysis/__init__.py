@@ -1,12 +1,15 @@
 """chat-analysis: analyse a Telegram chat - from your account (/analyse) or an exported result.json sent to the bot.
 
-Each chat's report is saved (analysing it again replaces it) and shown on the dashboard's "Chat analysis" tab,
-together with the analysed messages, so the AI insight and Ask AI can read the chat later.
+Analysing is plain code (fast): each chat's report is saved (analysing it again replaces it) and shown on the
+dashboard's "Chat analysis" tab, together with the analysed messages, so the AI insight and Ask AI can read it later.
+The AI insight is a separate, on-demand step. Both run as background jobs whose progress every open dashboard polls.
 AI features use any OpenAI-compatible API: AI_API_KEY, AI_MODEL, AI_BASE_URL (default: OpenAI) - see ai.py.
 """
 import asyncio
 import json
+import math
 import os
+import time
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
@@ -15,7 +18,6 @@ from telethon import Button, types, utils
 from core.db import to_datetime
 
 from . import ai, analysis, sources
-from .ai import ai_summary  # noqa: F401 - part of the module's interface
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_MESSAGES = 50_000   # ponytail: sized for Render free (512 MB RAM); raise it on a bigger instance
@@ -34,8 +36,7 @@ class ChatAnalysis:
         self.app = app
         with open(os.path.join(HERE, 'schema.sql')) as f:
             app.db.apply_schema(f.read())
-        self._lock = asyncio.Lock()  # one analysis at a time, to stay within memory
-        self._task = None
+        self.jobs = {}  # 'analyse' (one at a time, to stay within memory) and 'insight:<report id>' -> state
         self._cache = (None, None)  # (report id, messages) - the last chat the AI read
 
         app.command('analyse', 'Analyse a chat', '[chat name]')(self.cmd_analyse)
@@ -47,6 +48,7 @@ class ChatAnalysis:
         app.api('/chat-analysis/api/report', self.api_delete, method='DELETE')
         app.api('/chat-analysis/api/import', self.api_import, method='POST')
         app.api('/chat-analysis/api/chats', self.api_chats)
+        app.api('/chat-analysis/api/jobs', self.api_jobs)
         app.api('/chat-analysis/api/analyse', self.api_analyse, method='POST')
         app.api('/chat-analysis/api/insight', self.api_insight, method='POST')
         app.api('/chat-analysis/api/ask', self.api_ask, method='POST')
@@ -86,7 +88,9 @@ class ChatAnalysis:
                              buttons=self._periods(int(rest)))
         elif action == 'run':
             chat_id, days = map(int, rest.split(':'))
-            await self._start(event.edit, self._analyse_chat(event.edit, chat_id, days))
+            error = self._bot_job(event.edit, f'tg:{chat_id}:{days}', lambda update: self._analyse_chat(update, chat_id, days))
+            if error:
+                await event.edit(error)
 
     async def on_file(self, event):
         if not (event.file.name or '').lower().endswith('.json'):
@@ -95,74 +99,118 @@ class ChatAnalysis:
             await event.reply(f'That file is over {MAX_FILE_MB} MB. Export a shorter period, without media.')
             return
         status = await event.reply('Reading export…')
-        await self._start(status.edit, self._analyse_file(status.edit, event))
 
-    async def _start(self, say, job):
-        """Run `job` in the background so the bot stays responsive; report failures in the chat."""
-        if self._lock.locked():
-            job.close()
-            await say(BUSY)
-            return
-        await self._lock.acquire()  # taken now, so a second request can't slip in before the job starts
+        async def work(update):
+            await update('Downloading the export', 0.05)
+            return await self._analyse_file(update, await event.download_media(file=bytes))
+        error = self._bot_job(status.edit, event.file.name, work)
+        if error:
+            await status.edit(error)
+
+    # --- Background jobs: every dashboard polls /api/jobs, so they all show the same progress ---
+
+    def _job(self, key: str, target: str, work, on_done=None):
+        """Start `await work(update)` in the background as job `key`, or return why not: that job is still running,
+        or it just finished for the same target (COOLDOWN stops a double click or a second device repeating it)."""
+        old, now = self.jobs.get(key), time.time()
+        if old and old['finished'] is None:
+            return BUSY if key == 'analyse' else 'Already generating - it shows here when done.'
+        if old and old['target'] == target and not old['error'] and now - old['finished'] < COOLDOWN:
+            return f"That was just done - try again in {math.ceil(COOLDOWN - (now - old['finished']))}s."
+        state = self.jobs[key] = {'key': key, 'target': target, 'title': '', 'step': 'Starting', 'detail': '',
+                                  'progress': 0.0, 'started': now, 'finished': None, 'error': None, 'result': None}
+
+        async def update(step: str, progress: float = None, detail: str = '', **extra):
+            """progress: 0-1, or None while it can't be measured (the bar then just shows it's working)."""
+            state.update(step=step, progress=progress, detail=detail, **extra)
 
         async def run():
             try:
-                await job
+                state.update(result=await work(update), progress=1.0)
             except Exception as e:
-                await say(f'❌ Analysis failed: {e}')
+                state['error'] = str(e) or type(e).__name__
             finally:
-                self._lock.release()
-        self._task = asyncio.ensure_future(run())
+                state['finished'] = time.time()
+            if on_done:
+                await on_done(state)
+        asyncio.ensure_future(run())
+        return None
 
-    async def _analyse_chat(self, say, chat_id: int, days: int):
+    def _bot_job(self, say, target: str, work):
+        """An analysis started from the bot: also shown on the dashboard; the bot message follows it, then
+        becomes the summary."""
+        last = [0.0]
+
+        async def bot_work(update):
+            async def both(step, progress=None, detail='', **extra):
+                await update(step, progress, detail, **extra)
+                if time.monotonic() - last[0] > 3:  # Telegram limits how often a message can be edited
+                    last[0] = time.monotonic()
+                    await say(f"{step}… {detail}".strip())
+            return await work(both)
+
+        async def done(state):
+            if state['error']:
+                await say(f"❌ Analysis failed: {state['error']}")
+                return
+            key = state['result']
+            link = self.app.dashboard_link('/#/chat-analysis/?id=' + quote(key))
+            await say(summary_text(self._report(key)), buttons=[Button.url('Open full report', link)] if link else None)
+        return self._job('analyse', target, bot_work, done)
+
+    def api_jobs(self, query: dict):
+        """Running and recently finished jobs, for every open dashboard. 'elapsed' uses the server's clock."""
+        now = time.time()
+        for key in [k for k, j in self.jobs.items() if j['finished'] and now - j['finished'] > 600]:
+            del self.jobs[key]
+        return {'jobs': [{**j, 'elapsed': (j['finished'] or now) - j['started'],
+                          'ago': now - j['finished'] if j['finished'] else None} for j in self.jobs.values()]}
+
+    async def _analyse_chat(self, update, chat_id: int, days: int) -> str:
+        await update('Opening the chat', 0.02)
         entity = await self.app.client.get_entity(chat_id)
         title = utils.get_display_name(entity)
-        since = datetime.now().astimezone() - timedelta(days=days) if days else None
+        now = datetime.now().astimezone()
+        since = now - timedelta(days=days) if days else None
+        # How far along reading is: by date for a period (newest first), by count for all time
+        total = None if days else min((await self.app.client.get_messages(entity, limit=0)).total or 0, MAX_MESSAGES)
+        await update('Reading messages', 0.05, title=title)
         msgs, read = [], 0
-        await say(f'Reading {title}…')
         async for m in self.app.client.iter_messages(entity, limit=MAX_MESSAGES):  # newest first
             if since and m.date < since:
                 break
             read += 1
-            if read % 2000 == 0:
-                await say(f'Reading {title}… {read:,} messages')
+            if read % 500 == 0:
+                done = (now - m.date) / (now - since) if since else read / total if total else None
+                await update('Reading messages', None if done is None else 0.05 + 0.75 * min(done, 1),
+                             f'{read:,} so far')
             msg = sources.from_telethon(m)
             if msg:
                 msgs.append(msg)
         source = 'Telegram, ' + (f'last {days} days' if days else 'all time')
         me = str((await self.app.client.get_me()).id)
-        await self._finish(say, f'tg:{chat_id}', title, isinstance(entity, types.User), source, msgs,
-                           capped=read >= MAX_MESSAGES, me=me)
+        await self._build(update, f'tg:{chat_id}', title, isinstance(entity, types.User), source, msgs,
+                          capped=read >= MAX_MESSAGES, me=me)
         return f'tg:{chat_id}'
 
-    async def _analyse_file(self, say, event):
-        raw = await event.download_media(file=bytes)
+    async def _analyse_file(self, update, raw: bytes) -> str:
+        await update('Reading the export', 0.1)
         loop = asyncio.get_running_loop()
         key, title, private, msgs, capped = await loop.run_in_executor(None, parse_export, raw)
-        await self._finish(say, key, title, private, 'Imported export', msgs, capped)
+        await update('Reading the export', 0.8, f'{len(msgs):,} messages', title=title)
+        await self._build(update, key, title, private, 'Imported export', msgs, capped)
+        return key
 
-    async def _build(self, key, title, private, source, msgs, capped, say=None, me=None) -> dict:
-        """Analyse, add the AI summary if configured, save. Slow parts run in a thread so tracking keeps going."""
-        say = say or _quiet
-        await say(f'Analysing {len(msgs):,} messages…')
+    async def _build(self, update, key, title, private, source, msgs, capped, me=None):
+        """Compute the statistics (plain code, no AI) and save. Slow parts run in a thread so tracking keeps going."""
+        await update('Computing statistics', 0.82, f'{len(msgs):,} messages')
         loop = asyncio.get_running_loop()
         report = await loop.run_in_executor(None, analysis.analyse, msgs, private)
-        report.update(title=title, source=source, capped=capped, ai_summary=None, ai_error=None)
+        report.update(title=title, source=source, capped=capped)
         report['me'] = me or guess_me(report)  # whose point of view the AI takes; changeable on the dashboard
-        if ai.enabled():
-            await say('Writing AI summary…')
-            try:
-                report['ai_summary'] = await loop.run_in_executor(None, ai.ai_summary, title, msgs)
-            except Exception as e:
-                report['ai_error'] = str(e)
+        await update('Saving', 0.95)
         packed = await loop.run_in_executor(None, sources.pack, sorted(msgs, key=lambda m: m.time))
         self.save(key, title, source, report, packed)
-        return report
-
-    async def _finish(self, say, key, title, private, source, msgs, capped, me=None):
-        report = await self._build(key, title, private, source, msgs, capped, say, me)
-        link = self.app.dashboard_link('/#/chat-analysis/?id=' + quote(key))
-        await say(summary_text(report), buttons=[Button.url('Open full report', link)] if link else None)
 
     async def api_chats(self, query: dict):
         """Your recent chats for the dashboard's "Analyse a chat" picker; ?q= searches by name."""
@@ -176,47 +224,20 @@ class ChatAnalysis:
                            'kind': 'private' if isinstance(d.entity, types.User) else 'group',
                            'analysed': f'tg:{d.id}' in done} for d in dialogs[:40]]}
 
-    async def api_analyse(self, query: dict, body: bytes):
-        """Dashboard version of /analyse: streams progress lines, then {'type': 'done', 'id'}."""
-        if self._lock.locked():
-            yield {'type': 'error', 'message': BUSY}
-            return
-        request = json.loads(body or b'{}')
+    def api_analyse(self, query: dict, body: bytes):
+        """Dashboard version of /analyse: starts the job and returns at once; progress comes from /api/jobs."""
         try:
+            request = json.loads(body or b'{}')
             chat_id, days = int(request['chat_id']), int(request.get('days', 30))
         except (KeyError, TypeError, ValueError):
-            yield {'type': 'error', 'message': 'Pick a chat'}
-            return
-        events = asyncio.Queue()
+            return {'error': 'Pick a chat'}
+        error = self._job('analyse', f'tg:{chat_id}:{days}', lambda update: self._analyse_chat(update, chat_id, days))
+        return {'error': error} if error else {'ok': True}
 
-        async def say(text, buttons=None):
-            await events.put({'type': 'progress', 'text': text.split('\n')[0]})
-
-        async def job():  # keeps running even if the page is closed; the report is saved either way
-            async with self._lock:
-                try:
-                    await events.put({'type': 'done', 'id': await self._analyse_chat(say, chat_id, days)})
-                except Exception as e:
-                    await events.put({'type': 'error', 'message': str(e)})
-        self._task = asyncio.ensure_future(job())
-        while True:
-            event = await events.get()
-            yield event
-            if event['type'] in ('done', 'error'):
-                return
-
-    async def api_import(self, query: dict, body: bytes):
-        """Dashboard upload of a Telegram Desktop result.json. Returns {'id'} or {'error'}."""
-        if self._lock.locked():
-            return {'error': BUSY}
-        async with self._lock:
-            try:
-                loop = asyncio.get_running_loop()
-                key, title, private, msgs, capped = await loop.run_in_executor(None, parse_export, body)
-                await self._build(key, title, private, 'Imported export', msgs, capped)
-            except Exception as e:
-                return {'error': str(e)}
-        return {'id': key}
+    def api_import(self, query: dict, body: bytes):
+        """Dashboard upload of a Telegram Desktop result.json: starts the job, like api_analyse."""
+        error = self._job('analyse', f'file:{len(body)}', lambda update: self._analyse_file(update, body))
+        return {'error': error} if error else {'ok': True}
 
     # --- Saved reports ---
 
@@ -290,20 +311,28 @@ class ChatAnalysis:
             self._update_report(key, report)
         return request, key, report, msgs, me
 
-    async def api_insight(self, query: dict, body: bytes):
+    def api_insight(self, query: dict, body: bytes):
+        """Starts the AI insight as a background job (one per report); progress comes from /api/jobs."""
         try:
             request, key, report, msgs, me = self._ai_inputs(body)
-            language = request.get('language') if request.get('language') in ai.LANGUAGES else 'en'
+        except ValueError as e:
+            return {'error': str(e)}
+        language = request.get('language') if request.get('language') in ai.LANGUAGES else 'en'
+
+        async def work(update):
+            await update('Reading the messages', 0.05, title=report['title'])
             async for event in ai.insight_stream(report, msgs, me, language):
-                if event['type'] == 'insight':
-                    report = self._report(key) or report
-                    report['insight'] = {**event['insight'], 'language': language, 'me': me, 'model': ai.model(),
-                                         'created': datetime.now().astimezone().isoformat()}
-                    self._update_report(key, report)
-                    event = {'type': 'insight', 'insight': report['insight']}
-                yield event
-        except Exception as e:
-            yield {'type': 'error', 'message': str(e)}
+                if event['type'] == 'progress':
+                    await update(*insight_step(event))
+                elif event['type'] == 'insight':
+                    await update('Saving', 0.98)
+                    saved = self._report(key) or report
+                    saved['insight'] = {**event['insight'], 'language': language, 'me': me, 'model': ai.model(),
+                                        'created': datetime.now().astimezone().isoformat()}
+                    self._update_report(key, saved)
+            return key
+        error = self._job('insight:' + key, f'{key}:{language}:{me}', work)
+        return {'error': error} if error else {'ok': True}
 
     def _conversation(self, key: str) -> list:
         r = self.app.db.execute('SELECT messages FROM chat_analysis_conversations WHERE id = ?', (key,)).fetchone()
@@ -340,10 +369,18 @@ class ChatAnalysis:
 
 
 BUSY = 'Another analysis is still running - try again when it finishes.'
+COOLDOWN = 30  # seconds before the same analysis or insight can be started again
 
 
-async def _quiet(*args, **kwargs):
-    pass
+def insight_step(event: dict):
+    """AI progress event -> (step, progress 0-1, detail). The model's length is unknown, so the bar eases towards
+    the end of each stage instead of claiming an exact percentage."""
+    chars = event.get('chars', 0)
+    if event['stage'] == 'reading':
+        return 'Reading the messages', 0.08, f"{event.get('lines', 0):,} lines sampled"
+    if event['stage'] == 'thinking':
+        return 'Thinking it through', 0.12 + 0.43 * (1 - math.exp(-chars / 8000)), ''
+    return 'Writing the insight', 0.58 + 0.38 * (1 - math.exp(-chars / 4000)), f'{chars:,} characters'
 
 
 def guess_me(report: dict):
@@ -390,9 +427,7 @@ def summary_text(r: dict) -> str:
             lines.append(f"Replies faster: {fast['name']} (typically {_duration(fast['reply_median'])})")
     if r['capped']:
         lines.append(f'⚠️ Only the latest {MAX_MESSAGES:,} messages were analysed')
-    if r['ai_error']:
-        lines.append(f"⚠️ AI summary failed: {r['ai_error']}")
-    elif r['ai_summary']:
-        lines.append('✨ Open the full report for the AI summary, a candid AI insight, and Ask AI')
+    if ai.enabled():
+        lines.append('✨ Open the full report for a candid AI insight, and Ask AI')
     return '\n'.join(lines)
 

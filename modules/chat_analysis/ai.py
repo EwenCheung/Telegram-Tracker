@@ -1,6 +1,5 @@
 """AI features for chat analysis, through any OpenAI-compatible API (AI_API_KEY, AI_MODEL, AI_BASE_URL).
 
-- ai_summary: short summary written right after an analysis
 - insight_stream: a candid, evidence-based read of the relationship / group (JSON for the dashboard)
 - ask_stream: a chatbot that answers questions about the chat, searching it with tools (like ChatLab's agent)
 
@@ -19,16 +18,11 @@ from typing import Dict, List, Optional
 
 from .analysis import Msg
 
-SUMMARY_CHARS = 24_000      # ponytail: transcript sizes are fixed budgets; make them settings if models vary a lot
-INSIGHT_CHARS = 36_000
+INSIGHT_CHARS = 36_000      # ponytail: transcript sizes are fixed budgets; make them settings if models vary a lot
 TOOL_RESULT_CHARS = 14_000
 MAX_TOOL_ROUNDS = 6
 HISTORY_TURNS = 10          # earlier questions and answers the chatbot remembers
 LANGUAGES = {'en': 'English', 'zh': 'Simplified Chinese (简体中文)'}
-
-SUMMARY_PROMPT = ('You summarise a Telegram chat for its owner. From the messages below, write: the main topics, '
-                  'notable events, plans or decisions, the overall tone, and one line on each main participant. Use '
-                  'short headings and bullet points. Be specific and only state what the messages show.')
 
 
 def enabled() -> bool:
@@ -53,11 +47,6 @@ def _open(body: dict, timeout=180):
     except urllib.error.HTTPError as e:
         detail = e.read(300).decode(errors='replace').strip()
         raise RuntimeError(f'AI provider said {e.code} {e.reason}' + (f': {detail}' if detail else '')) from None
-
-
-def complete(messages: list) -> str:
-    with _open({'model': model(), 'messages': messages}) as response:
-        return json.load(response)['choices'][0]['message']['content'].strip()
 
 
 def stream_chat(messages: list, tools: Optional[list] = None, json_mode=False):
@@ -129,19 +118,6 @@ def fmt(i: int, m: Msg, me: Optional[str]) -> str:
     text = (m.text or f'[{m.kind}]').replace('\n', ' ')
     text = text if len(text) <= 300 else text[:300] + '…'
     return f"[#{i}] {m.time:%Y-%m-%d %H:%M} {m.name}{' (me)' if m.sender == me else ''}: {text}"
-
-
-def ai_summary(title: str, msgs: List[Msg]) -> str:
-    lines, size = [], 0
-    for m in sorted(msgs, key=lambda m: m.time, reverse=True):
-        if m.text:
-            line = f'[{m.time:%Y-%m-%d %H:%M}] {m.name}: {m.text}'
-            size += len(line) + 1
-            if size > SUMMARY_CHARS:
-                break
-            lines.append(line)
-    return complete([{'role': 'system', 'content': SUMMARY_PROMPT},
-                     {'role': 'user', 'content': f'Chat: {title}\n\n' + '\n'.join(reversed(lines))}])
 
 
 def sample_transcript(msgs: List[Msg], me: Optional[str], budget: int) -> str:
