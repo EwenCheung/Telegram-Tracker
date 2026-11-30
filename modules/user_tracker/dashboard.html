@@ -117,8 +117,7 @@
     flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px;
     border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
   }
-  .add-form input:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
-  .action {
+    .action {
     font: inherit; font-size: 13px; font-weight: 600; padding: 8px 16px; border-radius: 8px; cursor: pointer;
     border: 1px solid var(--series-1); background: var(--series-1); color: #fff; white-space: nowrap;
   }
@@ -149,6 +148,49 @@
     th, td { white-space: normal; padding: 8px 4px; }
     td.num, .nowrap th, .nowrap td { white-space: nowrap; }
   }
+
+  /* --- HIG pass: shared by every page - accessible accent, 44pt touch targets, focus, press feedback, motion --- */
+  :root {
+    --accent: #0071e3;                               /* fills: white text on it is 4.7:1 */
+    --accent-text: light-dark(#0066cc, #4ca3f5);     /* accent as text: >= 4.5:1 on both surfaces */
+    --seg-on: light-dark(#ffffff, #3a3a3c);          /* selected segment, raised like iOS */
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+  }
+  button, select, input, textarea, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  button:not(:disabled), select, a { transition: background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .1s ease; }
+  button:not(:disabled):active { transform: scale(.97); }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, .search:focus, .composer textarea:focus, .add-form input:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; }
+  button.primary, .action.primary, .add-form .action { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:not(:disabled):hover, .add-form .action:not(:disabled):hover { filter: brightness(1.08); }
+
+  /* Segmented control (HIG): one style for time range, period and view switchers */
+  .range, .period, .views {
+    display: inline-flex; gap: 2px; padding: 2px; border: 0; border-radius: 9px; background: var(--track); overflow: visible;
+  }
+  .range button, .period button, .views button {
+    border: 0 !important; border-radius: 7px; background: none; color: var(--text-secondary); padding: 6px 14px;
+  }
+  .range button[aria-pressed="true"], .period button[aria-pressed="true"], .views button[aria-selected="true"] {
+    background: var(--seg-on); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+  }
+  .views { overflow-x: auto; }
+
+  /* Touch: 44pt minimum hit area, and 16px inputs so iOS Safari doesn't zoom on focus */
+  @media (pointer: coarse) {
+    .action, .range button, .period button, .views button, select, input, textarea,
+    .chat-item, .suggest button, .person button, nav a { min-height: 44px; }
+    .person button { min-width: 44px; }
+    input, select, textarea { font-size: 16px !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    button:active { transform: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -176,7 +218,7 @@
 
   <section class="card">
     <h2>Online periods</h2>
-    <div id="timeline"></div>
+    <div id="timeline"><div class="empty">Loading…</div></div>
   </section>
 
   <section class="card">
@@ -187,7 +229,7 @@
           <th>Name</th><th>Status</th><th class="num">Online</th><th class="num">Sessions</th>
           <th class="num">Avg session</th><th class="num">Longest</th>
         </tr></thead>
-        <tbody id="summary"></tbody>
+        <tbody id="summary"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -200,7 +242,7 @@
     <div class="table-wrap">
       <table>
         <thead><tr><th>Name</th><th>From</th><th>To</th><th class="num">Duration</th></tr></thead>
-        <tbody id="sessions"></tbody>
+        <tbody id="sessions"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -339,7 +381,7 @@
       if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
       const r = await res.json();
       if (r.error) throw new Error(r.error);
-      showMsg(`Now tracking ${r.label}.` + (r.warning ? ' ⚠️ ' + r.warning : ''), !!r.warning);
+      showMsg(`Now tracking ${r.label}.` + (r.warning ? ' ' + r.warning : ''), !!r.warning);
       $('who').value = '';
       load();
     } catch (err) {
@@ -422,7 +464,7 @@
       if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
       render(await res.json());
     } catch (e) {
-      $('updated').textContent = 'Could not load data (' + e.message + ')';
+      $('updated').textContent = 'Could not load data (' + e.message + ') - retrying in a minute';
     }
   }
 
