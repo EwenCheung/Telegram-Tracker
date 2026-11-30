@@ -109,7 +109,8 @@ class App:
 
         while True:
             try:
-                with self.client:
+                # Our own phone prompt: Telethon's default also offers 'or bot token', which would log in as the bot
+                with self.client.start(phone=lambda: input('Please enter your phone number: ')):
                     self.client.loop.run_until_complete(self._startup())
                     self.client.run_until_disconnected()
             except (KeyboardInterrupt, SystemExit):
