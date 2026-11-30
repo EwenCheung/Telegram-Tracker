@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from telethon import Button, TelegramClient, functions
 from telethon.sessions import StringSession
 
-from core.bot import CommandRouter, Handler
+from core.bot import ButtonHandler, CommandRouter, FileHandler, Handler
 from core.db import Database, connect
 from core.web import WebServer, public_url
 
@@ -52,13 +52,35 @@ class App:
             return handler
         return register
 
+    def button(self, prefix: str):
+        """Decorator: owner-only handler for inline buttons made with Button.inline(text, f'{prefix}:{data}').
+
+        Handler: async (event, data) -> None. Telegram limits a button's payload to 64 bytes.
+        """
+        def register(handler: ButtonHandler) -> ButtonHandler:
+            if self.commands:
+                self.commands.add_button(prefix, handler)
+            return handler
+        return register
+
+    def on_file(self, handler: FileHandler) -> FileHandler:
+        """Run when the owner sends the bot a file. Handler: async (event) -> None; ignore files that aren't yours."""
+        if self.commands:
+            self.commands.add_file_handler(handler)
+        return handler
+
     def page(self, path: str, title: str, file: str):
-        """Password-protected HTML page served from `file`."""
+        """Password-protected HTML page served from `file`. It becomes a tab on the dashboard."""
         self.web.add_page(path, title, file)
 
-    def api(self, path: str, fn: Callable[[dict], object]):
-        """Password-protected JSON endpoint: fn(query params) -> JSON-serialisable value."""
-        self.web.add_api(path, fn)
+    def api(self, path: str, fn: Callable[[dict], object], method: str = 'GET'):
+        """Password-protected JSON endpoint: fn(query params) -> JSON-serialisable value. method: GET or DELETE."""
+        self.web.add_api(path, fn, method)
+
+    def dashboard_link(self, path: str = '/') -> Optional[str]:
+        """Public https link to the dashboard for Telegram buttons, or None (dashboard off, or only on localhost)."""
+        url = public_url()
+        return url + path if url and url.startswith('https://') and self.web.enabled else None
 
     def on_startup(self, fn: Callable[[], Awaitable[None]]):
         """Run after every (re)connect to Telegram."""
@@ -106,11 +128,11 @@ class App:
         print('Running.', flush=True)
 
     async def _cmd_dashboard(self, event, arg: str):
-        url: Optional[str] = public_url()
+        url, link = public_url(), self.dashboard_link()
         if not url or not self.web.enabled:
             await event.reply('Dashboard is off. Set PORT and DASHBOARD_PASSWORD (on Render: only DASHBOARD_PASSWORD).')
-        elif url.startswith('https://'):
+        elif link:
             await event.reply('📊 Your dashboard (log in with any username + your DASHBOARD_PASSWORD)',
-                              buttons=Button.url('Open dashboard', url))
+                              buttons=Button.url('Open dashboard', link))
         else:  # Telegram rejects buttons to localhost, so send the link as text
             await event.reply(f'📊 Your dashboard: {url}\n(only opens on the computer running the tracker)')
