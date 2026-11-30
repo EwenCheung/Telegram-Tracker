@@ -2,7 +2,9 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from modules.chat_analysis import analysis, sources, summary_text
+import json
+
+from modules.chat_analysis import analysis, parse_export, sources, summary_text
 from modules.chat_analysis.analysis import Msg
 
 T0 = datetime(2026, 3, 2, 9, 0, tzinfo=timezone(timedelta(hours=8)))  # a Monday, SGT
@@ -84,6 +86,15 @@ class ExportTest(unittest.TestCase):
     def test_rejects_full_account_export(self):
         with self.assertRaises(ValueError):
             sources.from_export({'chats': {'list': []}})
+
+    def test_parse_export_bytes(self):
+        raw = json.dumps({'name': 'G', 'type': 'private_group', 'id': 9, 'messages': [
+            {'id': 1, 'type': 'message', 'date': '2026-03-02T09:00:00', 'from': 'A', 'from_id': 'user1', 'text': 'hi'}]})
+        key, title, private, msgs, capped = parse_export(raw.encode())
+        self.assertEqual((key, title, private, len(msgs), capped), ('file:9', 'G', False, 1, False))
+        for bad in (b'not json', b'{"messages": []}', '{"messages": "x"}'.encode()):
+            with self.assertRaises(ValueError):
+                parse_export(bad)
 
 
 if __name__ == '__main__':
