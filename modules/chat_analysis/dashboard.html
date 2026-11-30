@@ -165,6 +165,35 @@
   .ai ul { margin: 4px 0; padding-left: 20px; }
   .note { border-left: 3px solid var(--series-2); padding: 6px 10px; margin: 0 0 16px; background: var(--surface-1); font-size: 13px; }
 
+  /* Analyse a chat (picker) */
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; }
+  #picker:not([hidden]) ~ .empty { display: none !important; }  /* the open picker replaces the empty-state buttons */
+  .search {
+    width: 100%; font: inherit; padding: 9px 12px; border-radius: 8px; margin-bottom: 10px;
+    border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
+  }
+  .search:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
+  .chat-list { max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+  .chat-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; color: var(--text-primary);
+    padding: 10px 12px; border: 0; border-bottom: 1px solid var(--grid); background: var(--surface-1); cursor: pointer;
+  }
+  .chat-item:last-child { border-bottom: 0; }
+  .chat-item:hover { background: var(--track); }
+  .chat-item[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--series-1); }
+  .chat-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-item .kind { font-size: 11px; color: var(--text-secondary); }
+  .chat-item .done { font-size: 11px; color: var(--good); white-space: nowrap; }
+  .chat-list .muted { padding: 16px; text-align: center; }
+  .picker-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+  .period { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .period button { font: inherit; font-size: 13px; padding: 7px 12px; border: 0; cursor: pointer; background: var(--surface-1); color: var(--text-secondary); }
+  .period button + button { border-left: 1px solid var(--border); }
+  .period button[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; background: var(--track); }
+  .run-progress { margin-top: 12px; font-size: 13px; }
+  .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
   /* Views: Stats / AI insight / Ask AI */
   .views { display: flex; gap: 4px; padding: 4px; margin: 0 0 16px; background: var(--track); border-radius: 10px; width: fit-content; max-width: 100%; overflow-x: auto; }
   .views button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--text-secondary); padding: 7px 14px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
@@ -267,6 +296,12 @@
     .heat .lab.h { visibility: hidden; }
     .heat .lab.h.show { visibility: visible; }
     .pros-cons { grid-template-columns: minmax(0, 1fr); }
+    header #report { flex: 1 1 100%; order: 1; }
+    header h1 { flex: 1 1 100%; }
+    header .action { order: 2; }
+    .period { width: 100%; }
+    .period button { flex: 1; padding: 8px 4px; }
+    .picker-foot #run { width: 100%; }
     .msg { max-width: 96%; }
     .chat { height: calc(100dvh - 190px); }
   }
@@ -278,15 +313,38 @@
     <h1>Chat Analysis</h1>
     <select id="report" aria-label="Saved analysis"></select>
     <button class="action danger" id="delete" type="button">Delete</button>
-    <button class="action primary import" type="button">Import chat</button>
+    <button class="action import" type="button">Import</button>
+    <button class="action primary open-picker" type="button">＋ Analyse a chat</button>
     <input type="file" id="import" accept=".json,application/json" hidden>
   </header>
   <p class="meta" id="meta"></p>
   <p class="status" id="status" role="status" hidden></p>
 
+  <section class="card picker" id="picker" hidden aria-labelledby="picker-title">
+    <div class="card-head">
+      <h2 id="picker-title">Analyse a chat</h2>
+      <button class="action" id="picker-close" type="button" aria-label="Close">✕</button>
+    </div>
+    <input type="search" class="search" id="chat-search" placeholder="Search your chats by name…" aria-label="Search your chats" autocomplete="off">
+    <div class="chat-list" id="chat-list" role="listbox" aria-label="Your chats"></div>
+    <div class="picker-foot">
+      <div class="period" role="group" aria-label="Period">
+        <button type="button" data-days="7" aria-pressed="false">7 days</button>
+        <button type="button" data-days="30" aria-pressed="true">30 days</button>
+        <button type="button" data-days="365" aria-pressed="false">1 year</button>
+        <button type="button" data-days="0" aria-pressed="false">All time</button>
+      </div>
+      <button class="action primary" id="run" type="button" disabled>Analyse</button>
+    </div>
+    <div class="progress-row run-progress" id="run-progress" hidden><div class="spinner" aria-hidden="true"></div><span id="run-text">Starting…</span></div>
+  </section>
+
   <div class="empty" id="empty" hidden>
     <p>No saved analyses yet.</p>
-    <button class="action primary import" type="button">Import a chat export</button>
+    <div class="empty-actions">
+      <button class="action primary open-picker" type="button">＋ Analyse a chat</button>
+      <button class="action import" type="button">Import a chat export</button>
+    </div>
     <p class="small">or drop <b>result.json</b> anywhere on this page · or send <b>/analyse</b> to your bot</p>
     <div class="howto">
       <b>Export a chat from Telegram Desktop</b>
@@ -1310,6 +1368,76 @@
     sel.value = list.some((x) => x.id === preferred) ? preferred : list[0].id;
     open(sel.value);
   }
+
+  // ---- Analyse a chat from the dashboard ----
+  let pickedChat = null, days = 30, searchTimer = null, running = false;
+  async function loadChats(q) {
+    const list = $('chat-list');
+    list.replaceChildren(el('div', 'muted small', 'Loading your chats…'));
+    try {
+      const data = await getJSON('/chat-analysis/api/chats' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      list.replaceChildren();
+      if (!data.chats.length) list.append(el('div', 'muted small', q ? `No chat matching “${q}”` : 'No chats found'));
+      for (const c of data.chats) {
+        const item = el('button', 'chat-item');
+        item.type = 'button';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(pickedChat === c.id));
+        item.append(el('span', 'name', c.name), el('span', 'kind', c.kind === 'private' ? 'Private' : 'Group'));
+        if (c.analysed) item.append(el('span', 'done', '✓ analysed'));
+        item.addEventListener('click', () => {
+          pickedChat = c.id;
+          list.querySelectorAll('.chat-item').forEach((x) => x.setAttribute('aria-selected', String(x === item)));
+          $('run').disabled = running;
+          $('run').textContent = c.analysed ? 'Analyse again' : 'Analyse';
+        });
+        list.append(item);
+      }
+    } catch (e) {
+      list.replaceChildren(el('div', 'muted small', 'Could not load your chats (' + e.message + '). Is the tracker connected to Telegram?'));
+    }
+  }
+  function openPicker() {
+    $('picker').hidden = false;
+    $('picker').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!running) { pickedChat = null; $('run').disabled = true; $('run').textContent = 'Analyse'; $('chat-search').value = ''; loadChats(''); }
+    $('chat-search').focus({ preventScroll: true });
+  }
+  document.querySelectorAll('.open-picker').forEach((b) => b.addEventListener('click', openPicker));
+  $('picker-close').addEventListener('click', () => { $('picker').hidden = true; });
+  $('chat-search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadChats($('chat-search').value.trim()), 300);
+  });
+  document.querySelectorAll('.period button').forEach((b) => b.addEventListener('click', () => {
+    days = Number(b.dataset.days);
+    document.querySelectorAll('.period button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  $('run').addEventListener('click', async () => {
+    if (pickedChat == null || running) return;
+    running = true;
+    $('run').disabled = true;
+    $('run-progress').hidden = false;
+    $('run-text').textContent = 'Starting…';
+    status('');
+    try {
+      let id = null;
+      await streamPost('/chat-analysis/api/analyse', { chat_id: pickedChat, days }, (ev) => {
+        if (ev.type === 'progress') $('run-text').textContent = ev.text;
+        if (ev.type === 'error') throw new Error(ev.message);
+        if (ev.type === 'done') id = ev.id;
+      });
+      $('picker').hidden = true;
+      view = 'stats';
+      await loadList(id);
+    } catch (e) {
+      status('Analysis failed: ' + e.message, true);
+    } finally {
+      running = false;
+      $('run-progress').hidden = true;
+      $('run').disabled = pickedChat == null;
+    }
+  });
 
   // ---- Import a Telegram Desktop export (result.json) ----
   const MAX_MB = 25;
