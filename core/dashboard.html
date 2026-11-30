@@ -48,12 +48,55 @@
   .brand { font-weight: 600; font-size: 15px; white-space: nowrap; }
   nav { display: flex; gap: 4px; }
   nav a {
-    padding: 14px 10px 12px; white-space: nowrap; text-decoration: none;
+    display: flex; align-items: center; padding: 12px 10px 10px; white-space: nowrap; text-decoration: none;
     color: var(--text-secondary); border-bottom: 2px solid transparent;
   }
   nav a:hover { color: var(--text-primary); }
-  nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--series-1); }
+  nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent); }
   iframe { flex: 1; width: 100%; border: 0; background: var(--surface-0); }
+
+  /* --- HIG pass: shared by every page - accessible accent, 44pt touch targets, focus, press feedback, motion --- */
+  :root {
+    --accent: #0071e3;                               /* fills: white text on it is 4.7:1 */
+    --accent-text: light-dark(#0066cc, #4ca3f5);     /* accent as text: >= 4.5:1 on both surfaces */
+    --seg-on: light-dark(#ffffff, #3a3a3c);          /* selected segment, raised like iOS */
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+  }
+  button, select, input, textarea, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  button:not(:disabled), select, a { transition: background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .1s ease; }
+  button:not(:disabled):active { transform: scale(.97); }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, .search:focus, .composer textarea:focus, .add-form input:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; }
+  button.primary, .action.primary, .add-form .action { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:not(:disabled):hover, .add-form .action:not(:disabled):hover { filter: brightness(1.08); }
+
+  /* Segmented control (HIG): one style for time range, period and view switchers */
+  .range, .period, .views {
+    display: inline-flex; gap: 2px; padding: 2px; border: 0; border-radius: 9px; background: var(--track); overflow: visible;
+  }
+  .range button, .period button, .views button {
+    border: 0 !important; border-radius: 7px; background: none; color: var(--text-secondary); padding: 6px 14px;
+  }
+  .range button[aria-pressed="true"], .period button[aria-pressed="true"], .views button[aria-selected="true"] {
+    background: var(--seg-on); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+  }
+  .views { overflow-x: auto; }
+
+  /* Touch: 44pt minimum hit area, and 16px inputs so iOS Safari doesn't zoom on focus */
+  @media (pointer: coarse) {
+    .action, .range button, .period button, .views button, select, input, textarea,
+    .chat-item, .suggest button, .person button, nav a { min-height: 44px; }
+    .person button { min-width: 44px; }
+    input, select, textarea { font-size: 16px !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    button:active { transform: none !important; }
+  }
 </style>
 </head>
 <body>
