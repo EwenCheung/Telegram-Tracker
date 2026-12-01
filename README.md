@@ -12,7 +12,7 @@ Tools for managing your Telegram account, controlled from your own Telegram bot,
 | Module | What it does |
 |---|---|
 | **User tracker** | Records when chosen people go online and offline. `/add @someone` in the bot (or add them on the dashboard), and a dashboard tab with a timeline, summary, and every session (from / to / duration) |
-| **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
+| **Chat analysis** | `/analyse` any chat, or import a Telegram Desktop export on the dashboard, for a saved report: activity over time, when people talk, rankings, who starts conversations and replies fastest, words and catchphrases. With an AI key: a candid **AI insight** of the whole chat and of single people in it (communication pattern, each side's interest, personalities, strengths and weaknesses, red and green flags, advice) and **Ask AI**, a chatbot that answers questions about the chat with quotes |
 
 **Want another module or feature?** [Open an issue](https://github.com/EwenCheung/Telegram-Tracker/issues/new) describing what you'd like, or share ideas and questions in [Discussions](https://github.com/EwenCheung/Telegram-Tracker/discussions) - or build it yourself, see [Adding a module](#adding-a-module).
 
@@ -215,11 +215,11 @@ What the report shows - private chats get the relationship view, groups get rank
 | Members | every metric per person - click a column to rank by it |
 | Words | most used words, emoji, each person's catchphrases; groups also get who-replies-to-whom and "hot repeats" |
 
-**With an AI key** each report also gets two more views (tabs above the report). The AI only runs when you ask: **Analyse with AI** on the stats, or **Generate insight** - with its own progress bar, shared across devices like the analysis:
+**With an AI key** each report also gets two more views (tabs above the report). The AI only runs when you ask: **Analyse with AI** on the stats, or **＋ Analyse…** on the AI insight tab:
 
 | View | What it does |
 |---|---|
-| **✨ AI insight** | A blunt, evidence-based read of the chat: what the relationship is, your communication pattern, how interested each side is in the other (0–100, with quotes), who invests more, each person's personality, strengths and weaknesses, green and red flags, conflicts, how it changed over time, and advice for you. Pick which person you are and the language (English / 中文). Saved until you regenerate it; *Copy as text* to keep it elsewhere |
+| **✨ AI insight** | Tick what to analyse - the **whole group** (or the **relationship** in a private chat) and any **people** in it - and they queue up and run one at a time, each with its own progress bar, the same on every device. **Whole chat:** what it is, the communication pattern, how interested each side is (0–100, with quotes), who invests more, personalities, green and red flags, conflicts, how it changed, advice for you. **One person:** their role, personality, strengths and weaknesses, what they talk about, characteristic quotes, how they feel about you and you about them (or your blind spots, if it's you), and how to deal with them. Every analysis is kept - switch between them in the list at the top, which also works as the summary. What personal analyses find about the group shows on the group view (at most 8 notes), and regenerating the group analysis folds them in. Pick which person you are and the language (English / 中文); *Copy as text* to keep one elsewhere |
 | **💬 Ask AI** | A chatbot for the chat: "Do they like me? Show evidence", "What did we argue about in March?", "这个群最近在聊什么？". It searches the messages itself (you see each search), then answers with quotes and dates. The conversation is saved; *New chat* starts over |
 
 Up to 50,000 messages per analysis (the most recent), to fit Render's free memory.

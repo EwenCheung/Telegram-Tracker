@@ -264,6 +264,42 @@
   .notice p { color: var(--text-secondary); margin: 0 auto; max-width: 520px; }
   code { font-size: 12px; background: var(--track); padding: 1px 5px; border-radius: 4px; }
 
+  /* AI analysis: summary list (also the switcher), tick-box picker, queue */
+  .ai-list { display: grid; gap: 6px; }
+  .ai-row {
+    display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr) auto; align-items: center; gap: 4px 14px;
+    width: 100%; text-align: left; font: inherit; padding: 10px 12px; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); color: var(--text-primary);
+  }
+  .ai-row:hover { border-color: var(--series-1); }
+  .ai-row[aria-pressed="true"] { border-color: var(--series-1); box-shadow: inset 3px 0 0 var(--series-1); background: var(--accent-soft); }
+  .ai-row .who { min-width: 0; }
+  .ai-row .name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-row .role { display: block; font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-row .line { font-size: 13px; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ai-row .state { font-size: 12px; white-space: nowrap; color: var(--text-secondary); }
+  .ai-row[data-state="done"] .state { color: var(--good); }
+  .ai-row[data-state="running"] .state { color: var(--series-1); font-weight: 600; }
+  @media (max-width: 560px) {
+    .ai-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .ai-row .line { grid-column: 1 / -1; }
+  }
+  .pick-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+  .pick-list { max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+  .pick-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer; }
+  .pick-row + .pick-row { border-top: 1px solid var(--border); }
+  .pick-row.group { background: var(--track); }
+  .pick-row input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--series-1); flex: none; }
+  .pick-row .who { min-width: 0; }
+  .pick-row .name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick-row .sub { display: block; font-size: 12px; color: var(--text-secondary); }
+  .pick-row .state { margin-left: auto; font-size: 12px; color: var(--text-secondary); text-align: right; }
+  .pick-row.busy { cursor: default; opacity: .65; }
+  .wait-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  .wait-row p { margin: 0; }
+  ul.quotes { margin: 0; padding-left: 18px; }
+  ul.quotes li { margin: 6px 0; font-style: italic; }
+
   /* Ask AI */
   .chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: min(72vh, 760px); min-height: 420px; }
   .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
@@ -350,7 +386,7 @@
   /* Touch: 44pt minimum hit area, and 16px inputs so iOS Safari doesn't zoom on focus */
   @media (pointer: coarse) {
     .action, .range button, .period button, .views button, select, input, textarea,
-    .chat-item, .suggest button, .person button, nav a { min-height: 44px; }
+    .chat-item, .suggest button, .person button, nav a, .pick-row, .ai-row { min-height: 44px; }
     .person button { min-width: 44px; }
     input, select, textarea { font-size: 16px !important; }
   }
@@ -499,31 +535,59 @@
     <div id="view-insight" role="tabpanel" aria-labelledby="tab-insight" hidden>
       <section class="card notice" id="insight-unavailable" hidden></section>
       <div id="insight-ready">
-        <section class="card" id="insight-progress" hidden>
-          <div id="insight-job"></div>
-          <p class="small muted" style="margin:12px 0 0">Models that think first (like Qwen) can take several minutes. It runs on the server: switch tabs, close the page, or open it on another device - the progress is the same everywhere.</p>
-        </section>
-        <section class="card hero" id="insight-start">
-          <div id="insight-intro">
-            <h3>A candid read on this chat</h3>
-            <p class="muted">The AI reads a sample of the messages and the exact statistics, then tells you how things really are - bluntly, and with evidence for every judgement.</p>
+        <section class="card" id="ai-overview" aria-labelledby="ai-title">
+          <div class="card-head">
+            <h2 id="ai-title">AI analysis</h2>
+            <div class="chips">
+              <button class="action danger" id="ai-delete-all" type="button">Delete all</button>
+              <button class="action primary" id="ai-open-picker" type="button">＋ Analyse…</button>
+            </div>
+          </div>
+          <div class="hero" id="ai-empty">
+            <h3>A candid read on this chat - and on each person in it</h3>
+            <p class="muted">The AI reads the messages and the exact statistics, then tells you how things really are - bluntly, and with evidence for every judgement.</p>
             <ul class="checks">
-              <li>Your communication pattern</li>
-              <li>How interested each side is (0–100)</li>
-              <li>Personalities, strengths and weaknesses</li>
-              <li>Green flags, red flags and conflicts</li>
-              <li>How it changed over time</li>
-              <li>Concrete advice for you</li>
+              <li id="ai-empty-group">The whole chat: patterns, interest, flags, advice</li>
+              <li>Single people: personality, how they treat you, quotes</li>
+              <li>Tick several at once - they queue and run one by one</li>
+              <li>Everything is kept - switch between them here</li>
             </ul>
+            <button class="action primary" id="ai-start" type="button">Choose what to analyse</button>
+          </div>
+          <div class="ai-list" id="ai-list" role="group" aria-label="Saved and queued AI analyses - pick one to view it"></div>
+        </section>
+
+        <section class="card" id="ai-picker" hidden aria-labelledby="ai-picker-title">
+          <div class="card-head">
+            <h2 id="ai-picker-title">Choose what to analyse</h2>
+            <button class="action" id="ai-picker-close" type="button" aria-label="Close">✕</button>
           </div>
           <div class="controls">
             <label>You are<select id="me" aria-label="Which person are you"></select></label>
             <label>Language<select id="lang"><option value="en">English</option><option value="zh">中文</option></select></label>
-            <button class="action primary" id="generate" type="button">Generate insight</button>
           </div>
-          <p class="small muted" id="insight-note" style="margin:12px 0 0"></p>
+          <div class="pick-tools">
+            <button class="action" id="pick-top" type="button">Tick top 5 people</button>
+            <button class="action" id="pick-none" type="button">Clear</button>
+          </div>
+          <div class="pick-list" id="pick-list" role="group" aria-label="What to analyse"></div>
+          <div class="picker-foot">
+            <p class="small muted" id="insight-note" style="margin:0;flex:1 1 260px"></p>
+            <button class="action primary" id="generate" type="button" disabled>Tick what to analyse</button>
+          </div>
         </section>
-        <div id="insight-result" hidden></div>
+
+        <div id="ai-pane">
+          <section class="card" id="ai-wait" hidden>
+            <div class="wait-row"><p><b>⏳ <span id="ai-wait-text"></span></b><br><span class="small muted">It starts when the analyses before it finish. You can leave this page.</span></p>
+              <button class="action" id="ai-cancel" type="button">Cancel</button></div>
+          </section>
+          <section class="card" id="ai-progress" hidden>
+            <div id="ai-job"></div>
+            <p class="small muted" style="margin:12px 0 0">Models that think first (like Qwen) can take several minutes. It runs on the server: switch tabs, close the page, or open it on another device - the progress is the same everywhere.</p>
+          </section>
+          <div id="ai-body"></div>
+        </div>
       </div>
     </div>
 
@@ -894,7 +958,7 @@
     tile(tiles, 'Weekend', pct(o.weekend_share), 'of messages');
     tile(tiles, 'Late night', pct(o.night_share), 'sent 00:00–06:00');
 
-    $('ai-cta').hidden = !!(unavailable(r) || r.insight);
+    $('ai-cta').hidden = !!(unavailable(r) || r.insight || Object.keys(r.people_insights || {}).length);
     $('ai-card').hidden = !r.ai_summary;  // reports made before the AI summary became the on-demand insight
     if (r.ai_summary) renderAI(r.ai_summary);
 
@@ -987,12 +1051,37 @@
     try { return localStorage.getItem('lang'); } catch (e) { return null; }
   }
 
-  // ---- AI insight ----
+  // ---- AI analysis: the whole chat ("group") and single people, queued on the server, all kept ----
+  let aiSel = 'group', aiFor = null, aiRowsSig = '', paneSig = '';
+  const picked = new Set();
+  const groupLabel = (r) => (r.private ? 'Relationship' : 'Whole group');
+  const jobKey = (r, t) => `insight:${r.id}:${t === 'group' ? 'group' : 'person:' + t}`;
+  const activeJob = (r, t) => { const j = jobs[jobKey(r, t)]; return j && !j.finished ? j : null; };
+  const aiData = (r, t) => (t === 'group' ? r.insight : (r.people_insights || {})[t]);
+  const targetName = (r, t) => (t === 'group' ? groupLabel(r) : nameOf(r, t) || 'Unknown');
+  const ordinal = (n) => n + ([, 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
+  function aiTargets(r) {  // group first, then people with an analysis or in the queue, most active first
+    return ['group', ...r.members.map((m) => m.id).filter((id) => aiData(r, id) || activeJob(r, id))];
+  }
+  function statusOf(r, t) {
+    const j = activeJob(r, t);
+    if (j && j.queued) return ['queued', `⏳ ${ordinal(j.position || 1)} in line`];
+    if (j) return ['running', `● ${j.progress == null ? 'working' : Math.round(j.progress * 100) + '%'}`];
+    if (aiData(r, t)) return ['done', '✓ Done'];
+    return ['none', 'Not analysed'];
+  }
+
   function setupInsight(r) {
     const why = unavailable(r);
     $('insight-unavailable').hidden = !why;
     $('insight-ready').hidden = !!why;
     if (why) { showUnavailable($('insight-unavailable'), why); return; }
+    if (aiFor !== r.id) {  // another report: start on its group view, picker closed
+      if (aiFor !== null) aiSel = 'group';
+      aiFor = r.id;
+      $('ai-picker').hidden = true;
+    }
+    if (aiSel !== 'group' && !r.members.some((m) => m.id === aiSel)) aiSel = 'group';
 
     const me = $('me');
     me.replaceChildren();
@@ -1008,39 +1097,196 @@
     }
     me.value = r.me || '';
     $('lang').value = (r.insight && r.insight.language) || storedLang() || (prefersChinese() ? 'zh' : 'en');
-    $('insight-note').textContent = `Sends a sample of the messages (about 36,000 characters) and the statistics to your AI provider (${r.ai.model || 'not set'}). Takes from 15 seconds to several minutes, depending on the model.`;
-    showInsightProgress();
-    if (r.insight) renderInsight(r.insight, r);
-    else { $('insight-result').hidden = true; $('insight-intro').hidden = false; $('generate').textContent = 'Generate insight'; }
-  }
-  $('me').addEventListener('change', showInsightProgress);
-  $('ai-cta-go').addEventListener('click', () => { setView('insight'); $('tab-insight').focus(); });
-  $('lang').addEventListener('change', () => { try { localStorage.setItem('lang', $('lang').value); } catch (e) {} });
-
-  function insightJob() {
-    const j = current && jobs['insight:' + current.id];
-    return j && !j.finished ? j : null;
-  }
-  function showInsightProgress() {
-    const j = insightJob();
-    $('insight-progress').hidden = !j;
-    if (j) drawJob($('insight-job'), j, INSIGHT_STEPS, 'Generating insight');
-    $('generate').disabled = !!j || !$('me').value;
+    $('ai-empty-group').textContent = r.private ? 'The relationship: patterns, interest on both sides, flags, advice'
+      : 'The whole group: dynamics, who matters, flags, advice';
+    $('insight-note').textContent = `Runs on the server one at a time - ${groupLabel(r).toLowerCase()} first, then people by activity. Each one sends about 36,000 characters to your AI provider (${r.ai.model || 'not set'}) and takes 15 seconds to several minutes.`;
+    aiRowsSig = paneSig = '';
+    $('pick-list').dataset.for = '';
+    drawAI();
   }
 
-  $('generate').addEventListener('click', async () => {
-    if (!current || insightJob()) return;
-    $('generate').disabled = true;  // until the server confirms - no double start
-    status('');
-    try {
-      const res = await postJSON('/chat-analysis/api/insight', { id: current.id, language: $('lang').value, me: $('me').value });
-      if (res.error) throw new Error(res.error);
-      current.me = $('me').value;
-    } catch (e) {
-      status('AI insight: ' + e.message, true);
+  // Called on every poll: cheap updates; the result itself is only re-rendered when it changes
+  function drawAI() {
+    const r = current;
+    if (!r || unavailable(r)) return;
+    const targets = aiTargets(r);
+    const any = targets.length > 1 || r.insight || activeJob(r, 'group');
+    $('ai-empty').hidden = !!any;
+    $('ai-list').hidden = $('ai-pane').hidden = $('ai-open-picker').hidden = $('ai-delete-all').hidden = !any;
+    const sig = [r.id, aiSel, ...targets.map((t) => t + ':' + ((aiData(r, t) || {}).created || ''))].join('|');
+    if (sig !== aiRowsSig) {
+      aiRowsSig = sig;
+      $('ai-list').replaceChildren(...targets.map((t) => {
+        const d = aiData(r, t) || {}, b = el('button', 'ai-row'), who = el('span', 'who');
+        b.type = 'button';
+        b.dataset.target = t;
+        b.setAttribute('aria-pressed', String(t === aiSel));
+        const role = t === 'group' ? (d.relationship || {}).label : d.role;
+        who.append(el('span', 'name', targetName(r, t) + (t !== 'group' && t === r.me ? ' (you)' : '')),
+          el('span', 'role', role ? txt(role) : t === 'group' ? 'the whole chat' : ''));
+        b.append(who, el('span', 'line', txt(d.headline)), el('span', 'state'));
+        b.addEventListener('click', () => select(t));
+        return b;
+      }));
     }
+    for (const b of $('ai-list').children) {
+      const [state, label] = statusOf(r, b.dataset.target);
+      b.dataset.state = state;
+      b.querySelector('.state').textContent = label;
+    }
+    drawPane();
+    if (!$('ai-picker').hidden) drawPicker();
+  }
+
+  function select(t) {
+    aiSel = t;
+    remember(current.id);
+    drawAI();
+    if (innerWidth < 700) $('ai-pane').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  function drawPane() {
+    const r = current, t = aiSel, j = activeJob(r, t), d = aiData(r, t);
+    $('ai-wait').hidden = !(j && j.queued);
+    if (j && j.queued) $('ai-wait-text').textContent = `${targetName(r, t)} is waiting - ${ordinal(j.position || 1)} in line`;
+    $('ai-progress').hidden = !(j && !j.queued);
+    if (j && !j.queued) drawJob($('ai-job'), j, INSIGHT_STEPS, 'Analysing ' + targetName(r, t));
+    const sig = [r.id, t, !!j, d ? d.created : '', JSON.stringify(t === 'group' ? r.group_notes || [] : '')].join('|');
+    if (sig === paneSig) return;
+    paneSig = sig;
+    const body = $('ai-body');
+    body.replaceChildren();
+    if (d) {
+      body.append(resultBar(r, t, d));
+      if (t === 'group') renderInsight(body, d, r); else renderPerson(body, d, r, t);
+    } else if (!j) {
+      const c = el('section', 'card notice'), go = el('button', 'action primary', 'Analyse ' + targetName(r, t).toLowerCase());
+      go.type = 'button';
+      go.style.marginTop = '12px';
+      go.addEventListener('click', () => queueAI([t]));
+      c.append(el('h3', '', t === 'group' ? `No ${groupLabel(r).toLowerCase()} analysis yet` : `${targetName(r, t)} hasn't been analysed yet`),
+        el('p', '', t === 'group' ? 'A read of the whole chat. It also uses what the analyses of single people found.' : 'A deep read of this one person, from your point of view.'), go);
+      body.append(c);
+    }
+    const notes = t === 'group' ? r.group_notes || [] : [];
+    if (notes.length) {
+      const c = section('Learned from personal analyses', list(notes.map((n) => `${nameOf(r, n.id) || 'Someone'}: ${n.note}`)));
+      c.append(el('p', 'small muted', `Regenerate the ${groupLabel(r).toLowerCase()} analysis to fold these in. At most 8 are kept - one per person, newest first.`));
+      c.lastChild.style.marginTop = '10px';
+      body.append(c);
+    }
+  }
+
+  function resultBar(r, t, d) {
+    const bar = el('div', 'toolbar'), tools = el('div', 'chips');
+    const btn = (label, fn, cls) => { const b = el('button', 'action' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.addEventListener('click', fn); tools.append(b); return b; };
+    const redo = btn('Regenerate', () => queueAI([t]));
+    redo.disabled = !!activeJob(r, t);
+    const copy = btn('Copy as text', async () => {
+      try { await navigator.clipboard.writeText(t === 'group' ? insightText(d, r) : personText(d, r, t)); copy.textContent = 'Copied ✓'; }
+      catch (e) { copy.textContent = 'Copy failed'; }
+      setTimeout(() => { copy.textContent = 'Copy as text'; }, 1800);
+    });
+    btn('Remove', async () => {
+      if (!confirm(`Remove the AI analysis of ${targetName(r, t)}? The statistics stay.`)) return;
+      try { await getJSON(`/chat-analysis/api/insight?id=${encodeURIComponent(r.id)}&target=${encodeURIComponent(t)}`, { method: 'DELETE' }); }
+      catch (e) { status('Could not remove: ' + e.message, true); }
+      open(r.id);
+    }, 'danger');
+    bar.append(el('span', 'muted', `Generated ${fmtDateTime(d.created)} · ${d.model} · from ${nameOf(r, d.me) || 'your'}'s point of view`), tools);
+    return bar;
+  }
+
+  // ---- Picking what to analyse (tick boxes) and queueing it ----
+  function openAIPicker(preselect) {
+    picked.clear();
+    for (const t of preselect || []) picked.add(t);
+    $('ai-picker').hidden = false;
+    $('pick-list').dataset.for = '';
+    drawPicker();
+    $('ai-picker').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    $('pick-list').querySelector('input:not(:disabled)')?.focus({ preventScroll: true });
+  }
+  function drawPicker() {
+    const r = current, list = $('pick-list'), items = ['group', ...r.members.map((m) => m.id)];
+    if (list.dataset.for !== r.id) {
+      list.dataset.for = r.id;
+      list.replaceChildren(...items.map((t) => {
+        const row = el('label', 'pick-row' + (t === 'group' ? ' group' : '')), box = el('input'), who = el('span', 'who');
+        box.type = 'checkbox';
+        box.value = t;
+        box.addEventListener('change', () => { if (box.checked) picked.add(t); else picked.delete(t); drawPicker(); });
+        const m = r.members.find((x) => x.id === t);
+        who.append(el('span', 'name', targetName(r, t) + (t === r.me ? ' (you)' : '')),
+          el('span', 'sub', t === 'group' ? (r.private ? 'the two of you - the whole chat' : 'the whole chat') : `${pct(m.share)} of messages`));
+        row.append(box, who, el('span', 'state'));
+        return row;
+      }));
+    }
+    for (const row of list.children) {
+      const box = row.querySelector('input'), t = box.value, [state, label] = statusOf(r, t), busy = state === 'queued' || state === 'running';
+      if (busy) picked.delete(t);
+      box.disabled = busy;
+      box.checked = picked.has(t);
+      row.classList.toggle('busy', busy);
+      row.querySelector('.state').textContent = state === 'done' ? (picked.has(t) ? '✓ done - will redo' : '✓ done') : state === 'none' ? '' : label;
+    }
+    const n = picked.size;
+    $('generate').disabled = !n || !$('me').value;
+    $('generate').textContent = !$('me').value ? 'Choose who you are first' : n ? `Analyse ${n} ${n === 1 ? 'item' : 'items'}` : 'Tick what to analyse';
+  }
+  $('pick-top').addEventListener('click', () => {
+    const r = current;
+    r.members.map((m) => m.id).filter((id) => statusOf(r, id)[0] === 'none' || statusOf(r, id)[0] === 'done').slice(0, 5).forEach((id) => picked.add(id));
+    drawPicker();
+  });
+  $('pick-none').addEventListener('click', () => { picked.clear(); drawPicker(); });
+  $('ai-picker-close').addEventListener('click', () => { $('ai-picker').hidden = true; });
+  $('ai-open-picker').addEventListener('click', () => openAIPicker());
+  $('ai-delete-all').addEventListener('click', async () => {
+    const r = current;
+    if (!r || !confirm('Delete every AI analysis of this chat (group and people)? The statistics stay.')) return;
+    try { await getJSON(`/chat-analysis/api/insight?id=${encodeURIComponent(r.id)}&target=all`, { method: 'DELETE' }); }
+    catch (e) { status('Could not delete: ' + e.message, true); }
+    open(r.id);
+  });
+  $('ai-start').addEventListener('click', () => openAIPicker(['group']));
+  $('me').addEventListener('change', drawPicker);
+  $('lang').addEventListener('change', () => { try { localStorage.setItem('lang', $('lang').value); } catch (e) {} });
+  $('ai-cta-go').addEventListener('click', () => { setView('insight'); openAIPicker(current && !current.insight ? ['group'] : []); });
+  $('generate').addEventListener('click', async () => {
+    const order = ['group', ...current.members.map((m) => m.id)].filter((t) => picked.has(t));
+    $('generate').disabled = true;  // until the server answers - no double queueing
+    if (await queueAI(order)) $('ai-picker').hidden = true;
+    drawPicker();
+  });
+  $('ai-cancel').addEventListener('click', async () => {
+    $('ai-cancel').disabled = true;
+    try { await getJSON('/chat-analysis/api/jobs?key=' + encodeURIComponent(jobKey(current, aiSel)), { method: 'DELETE' }); }
+    catch (e) { status('Could not cancel: ' + e.message, true); }
+    $('ai-cancel').disabled = false;
     poll();
   });
+
+  async function queueAI(targets) {
+    const r = current;
+    if (!r || !targets.length) return false;
+    if (!$('me').value) { openAIPicker(targets); return false; }
+    status('');
+    let ok = false;
+    try {
+      const res = await postJSON('/chat-analysis/api/insight', { id: r.id, me: $('me').value, language: $('lang').value, targets });
+      if (res.error) throw new Error(res.error);
+      const errs = Object.entries(res.errors || {});
+      if (errs.length) status(errs.map(([t, e]) => `${targetName(r, t)}: ${e}`).join(' · '), true);
+      r.me = $('me').value;
+      if (res.queued.length) { ok = true; if (!res.queued.includes(aiSel)) aiSel = res.queued[0]; remember(r.id); }
+    } catch (e) {
+      status('AI analysis: ' + e.message, true);
+    }
+    await poll();
+    return ok;
+  }
 
   function section(title, ...children) {
     const c = el('section', 'card');
@@ -1055,27 +1301,61 @@
   }
   function para(text) { return el('p', '', text); }
 
-  function renderInsight(ins, r) {
-    $('insight-intro').hidden = true;
-    $('generate').textContent = 'Regenerate';
-    const box = $('insight-result');
-    box.replaceChildren();
-    box.hidden = false;
+  function interestGrid(items, meName) {
+    const grid = el('div', 'grid-auto');
+    for (const it of items) {
+      const score = Math.max(0, Math.min(100, Number(it.score) || 0));
+      const head = el('div', 'meter-head');
+      const sc = el('span', 'score', String(score));
+      sc.append(el('small', '', '/100'));
+      head.append(el('span', 'who', `${txt(it.from)} → ${txt(it.to)}`), sc);
+      const meter = el('div', 'meter'), fill = el('i');
+      fill.style.width = score + '%';
+      meter.append(fill);
+      meter.setAttribute('role', 'img');
+      meter.setAttribute('aria-label', `${score} out of 100`);
+      const scale = el('div', 'scale-labels');
+      scale.append(el('span', '', 'Not interested'), el('span', '', 'Neutral'), el('span', '', 'Very interested'));
+      grid.append(section(txt(it.to) === meName ? 'How they feel about you' : txt(it.from) === meName ? 'How you feel about them' : 'Interest',
+        head, meter, scale, el('div', 'verdict', txt(it.verdict)), list(arr(it.evidence), 'evidence')));
+    }
+    return grid;
+  }
+  function traitsCard(title, p, roleText) {
+    const c = el('section', 'card person-card');
+    c.append(el('h2', '', title));
+    if (roleText) c.append(el('div', 'role', roleText));
+    const traits = el('div', 'chips');
+    for (const t of arr(p.personality)) traits.append(el('span', 'chip', t));
+    const pc = el('div', 'pros-cons'), pros = el('div'), cons = el('div');
+    const h = (cls, mark, label) => { const x = el('h4'); x.append(el('span', 'icon ' + cls, mark), document.createTextNode(label)); return x; };
+    pros.append(h('good', '+', 'Strengths'), list(arr(p.strengths), ' '));
+    cons.append(h('bad', '−', 'Weaknesses'), list(arr(p.weaknesses), ' '));
+    pc.append(pros, cons);
+    c.append(traits, pc);
+    return c;
+  }
+  function flagsGrid(green, red) {
+    const flags = el('div', 'grid-auto');
+    const card = (cls, mark, title, items) => {
+      const c = el('section', 'card flags'), head = el('h4');
+      head.append(el('span', 'icon ' + cls, mark), document.createTextNode(title));
+      c.append(head, items.length ? list(items, ' ') : el('p', 'muted small', 'None found'));
+      return c;
+    };
+    flags.append(card('good', '✓', 'Green flags', arr(green)), card('bad', '!', 'Red flags', arr(red)));
+    return flags;
+  }
+  function adviceCard(title, items) {
+    const ol = el('ol');
+    for (const a of items) ol.append(el('li', '', a));
+    const c = section(title, ol);
+    c.classList.add('advice');
+    return c;
+  }
+
+  function renderInsight(box, ins, r) {
     const meName = nameOf(r, ins.me) || 'you';
-    const isMe = (name) => name === meName;
-
-    const bar = el('div', 'toolbar');
-    const copy = el('button', 'action', 'Copy as text');
-    copy.type = 'button';
-    copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(insightText(ins, r)); copy.textContent = 'Copied ✓'; }
-      catch (e) { copy.textContent = 'Copy failed'; }
-      setTimeout(() => { copy.textContent = 'Copy as text'; }, 1800);
-    });
-    bar.append(el('span', 'muted', `Generated ${fmtDateTime(ins.created)} · ${ins.model} · from ${meName}'s point of view`), copy);
-    box.append(bar);
-
-    // Verdict
     const rel = ins.relationship || {};
     const chips = el('div', 'chips meta');
     if (rel.label) chips.append(el('span', 'chip strong', txt(rel.label)));
@@ -1084,30 +1364,7 @@
     if (rel.description) verdict.append(para(txt(rel.description)));
     box.append(verdict);
 
-    // Interest, each direction
-    const interest = Array.isArray(ins.interest) ? ins.interest : [];
-    if (interest.length) {
-      const grid = el('div', 'grid-auto');
-      for (const it of interest) {
-        const score = Math.max(0, Math.min(100, Number(it.score) || 0));
-        const head = el('div', 'meter-head');
-        const who = el('span', 'who', `${txt(it.from)} → ${txt(it.to)}`);
-        const sc = el('span', 'score', String(score));
-        sc.append(el('small', '', '/100'));
-        head.append(who, sc);
-        const meter = el('div', 'meter'), fill = el('i');
-        fill.style.width = score + '%';
-        meter.append(fill);
-        meter.setAttribute('role', 'img');
-        meter.setAttribute('aria-label', `${score} out of 100`);
-        const scale = el('div', 'scale-labels');
-        scale.append(el('span', '', 'Not interested'), el('span', '', 'Neutral'), el('span', '', 'Very interested'));
-        const c = section(isMe(txt(it.to)) ? 'How they feel about you' : isMe(txt(it.from)) ? 'How you feel about them' : 'Interest',
-          head, meter, scale, el('div', 'verdict', txt(it.verdict)), list(arr(it.evidence), 'evidence'));
-        grid.append(c);
-      }
-      box.append(grid);
-    }
+    if (Array.isArray(ins.interest) && ins.interest.length) box.append(interestGrid(ins.interest, meName));
 
     const comm = ins.communication || {};
     const two = el('div', 'grid-auto');
@@ -1115,53 +1372,64 @@
     if (ins.balance) two.append(section('Who invests more', para(txt(ins.balance))));
     box.append(two);
 
-    // People
     const people = Array.isArray(ins.people) ? ins.people : [];
     if (people.length) {
       const grid = el('div', 'grid-auto');
       for (const p of people) {
-        const c = el('section', 'card person-card');
-        c.append(el('h2', '', txt(p.name) + (isMe(txt(p.name)) ? ' (you)' : '')));
-        if (p.role) c.append(el('div', 'role', txt(p.role)));
-        const traits = el('div', 'chips');
-        for (const t of arr(p.personality)) traits.append(el('span', 'chip', t));
-        const pc = el('div', 'pros-cons');
-        const pros = el('div'), cons = el('div');
-        const h = (cls, mark, label) => { const x = el('h4'); x.append(el('span', 'icon ' + cls, mark), document.createTextNode(label)); return x; };
-        pros.append(h('good', '+', 'Strengths'), list(arr(p.strengths), ' '));
-        cons.append(h('bad', '−', 'Weaknesses'), list(arr(p.weaknesses), ' '));
-        pc.append(pros, cons);
-        c.append(traits, pc);
+        const c = traitsCard(txt(p.name) + (txt(p.name) === meName ? ' (you)' : ''), p, txt(p.role));
         if (p.style) c.append(el('p', 'small muted', 'Style: ' + txt(p.style)));
         grid.append(c);
       }
       box.append(grid);
     }
-
-    // Flags
-    const flags = el('div', 'grid-auto');
-    const flagCard = (cls, mark, title, items) => {
-      const c = el('section', 'card flags'), head = el('h4');
-      head.append(el('span', 'icon ' + cls, mark), document.createTextNode(title));
-      c.append(head, items.length ? list(items, ' ') : el('p', 'muted small', 'None found'));
-      return c;
-    };
-    flags.append(flagCard('good', '✓', 'Green flags', arr(ins.green_flags)), flagCard('bad', '!', 'Red flags', arr(ins.red_flags)));
-    box.append(flags);
-
+    box.append(flagsGrid(ins.green_flags, ins.red_flags));
     const more = el('div', 'grid-auto');
     if (ins.conflicts) more.append(section('Conflicts', para(txt(ins.conflicts))));
     if (ins.trajectory) more.append(section('How it changed', para(txt(ins.trajectory))));
     if (more.children.length) box.append(more);
-
-    if (arr(ins.advice).length) {
-      const ol = el('ol');
-      for (const a of arr(ins.advice)) ol.append(el('li', '', a));
-      const c = section('Advice for you', ol);
-      c.classList.add('advice');
-      box.append(c);
-    }
+    if (arr(ins.advice).length) box.append(adviceCard('Advice for you', arr(ins.advice)));
     if (ins.confidence_reason) box.append(section('How sure is this?', para(txt(ins.confidence_reason))));
+  }
+
+  function renderPerson(box, p, r, pid) {
+    const name = nameOf(r, pid) || 'They', meName = nameOf(r, p.me) || 'you', self = pid === p.me;
+    const chips = el('div', 'chips meta');
+    if (p.role) chips.append(el('span', 'chip strong', txt(p.role)));
+    if (self) chips.append(el('span', 'chip', 'This is you'));
+    if (p.confidence) chips.append(el('span', 'chip', `Confidence: ${txt(p.confidence)}`));
+    const verdict = section('', chips, el('p', 'headline', txt(p.headline)));
+    if (p.style) verdict.append(para(txt(p.style)));
+    box.append(verdict);
+
+    if (Array.isArray(p.interest) && p.interest.length) box.append(interestGrid(p.interest, meName));
+    const grid = el('div', 'grid-auto');
+    grid.append(traitsCard('Personality', p));
+    if (arr(p.topics).length) grid.append(section('What ' + (self ? 'you talk' : 'they talk') + ' about', list(arr(p.topics))));
+    box.append(grid);
+    if (arr(p.quotes).length) box.append(section('In ' + (self ? 'your' : 'their') + ' own words', list(arr(p.quotes), 'quotes')));
+    if (p.green_flags || p.red_flags) box.append(flagsGrid(p.green_flags, p.red_flags));
+    if (arr(p.blind_spots).length) box.append(section('Blind spots - how others may see you', list(arr(p.blind_spots))));
+    if (p.trajectory) box.append(section('How ' + (self ? 'you' : 'they') + ' changed', para(txt(p.trajectory))));
+    if (arr(p.advice).length) box.append(adviceCard(self ? 'How to improve' : `Dealing with ${name}`, arr(p.advice)));
+    if (p.confidence_reason) box.append(section('How sure is this?', para(txt(p.confidence_reason))));
+  }
+
+  function personText(p, r, pid) {
+    const out = [`AI analysis of ${nameOf(r, pid)} · ${r.title}`, '', txt(p.headline)];
+    if (p.role) out.push('Role: ' + txt(p.role));
+    if (p.style) out.push('', txt(p.style));
+    for (const it of Array.isArray(p.interest) ? p.interest : [])
+      out.push('', `${txt(it.from)} → ${txt(it.to)}: ${it.score}/100 (${txt(it.verdict)})`, ...arr(it.evidence).map((x) => '  - ' + x));
+    out.push('', 'Personality: ' + arr(p.personality).join(', '), 'Strengths: ' + arr(p.strengths).join('; '), 'Weaknesses: ' + arr(p.weaknesses).join('; '));
+    if (arr(p.topics).length) out.push('', 'Topics', ...arr(p.topics).map((x) => '- ' + x));
+    if (arr(p.quotes).length) out.push('', 'Quotes', ...arr(p.quotes).map((x) => '- ' + x));
+    if (p.green_flags) out.push('', 'Green flags', ...arr(p.green_flags).map((x) => '- ' + x));
+    if (p.red_flags) out.push('', 'Red flags', ...arr(p.red_flags).map((x) => '- ' + x));
+    if (arr(p.blind_spots).length) out.push('', 'Blind spots', ...arr(p.blind_spots).map((x) => '- ' + x));
+    if (p.trajectory) out.push('', 'How it changed', txt(p.trajectory));
+    out.push('', 'Advice', ...arr(p.advice).map((x, i) => `${i + 1}. ${x}`));
+    if (p.confidence) out.push('', `Confidence: ${txt(p.confidence)} - ${txt(p.confidence_reason)}`);
+    return out.join('\n');
   }
 
   function insightText(ins, r) {
@@ -1414,7 +1682,7 @@
     if (busy) drawJob($('job'), a, ANALYSE_STEPS[a.target.startsWith('tg:') ? 'chat' : 'file'], 'Analysing ' + (a.title || 'the chat'));
     $('run').disabled = busy || pickedChat == null;
     document.querySelectorAll('.import').forEach((b) => { b.disabled = busy; });
-    if (current && !unavailable(current)) showInsightProgress();
+    drawAI();
   }
 
   function finished(j) {
@@ -1424,9 +1692,10 @@
       $('picker').hidden = true;
       view = 'stats';
       loadList(j.result);
-    } else if (current && j.key === 'insight:' + current.id) {
-      if (j.error) status('AI insight failed: ' + j.error, true);
-      else open(current.id);  // reload the report, now with the insight
+    } else if (current && j.key.startsWith(`insight:${current.id}:`)) {
+      const who = j.key.endsWith(':group') ? groupLabel(current) : nameOf(current, j.key.split(':person:')[1]) || 'AI';
+      if (j.error && j.error !== 'Cancelled') status(`AI analysis of ${who} failed: ${j.error}`, true);
+      else if (!j.error) open(current.id);  // reload the report, now with this analysis
     }
   }
 
@@ -1447,7 +1716,8 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
   function remember(id) {
-    const q = id ? '?id=' + encodeURIComponent(id) + (view !== 'stats' ? '&view=' + view : '') : '';
+    const q = id ? '?id=' + encodeURIComponent(id) + (view !== 'stats' ? '&view=' + view : '') +
+      (view === 'insight' && aiSel !== 'group' ? '&who=' + encodeURIComponent(aiSel) : '') : '';
     history.replaceState(null, '', location.pathname + q);
     try { if (window.top !== window) parent.history.replaceState(null, '', '#' + location.pathname + q); } catch (e) {}
   }
@@ -1603,6 +1873,7 @@
 
   const params = new URLSearchParams(location.search);
   view = VIEWS.includes(params.get('view')) ? params.get('view') : 'stats';
+  aiSel = params.get('who') || 'group';
   loadList(params.get('id'));
   poll();
 </script>
