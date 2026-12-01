@@ -192,6 +192,9 @@ def member_name(report: dict, sender: Optional[str]) -> Optional[str]:
 
 # ---------------------------------------------------------------- insight
 
+INTEREST = ('{"from": "<person>", "to": "<person>", "score": 0-100, "verdict": "short label", '
+            '"evidence": ["quote or statistic, with date", "..."]}')
+
 INSIGHT_SHAPE = '''{
   "headline": "one blunt sentence that sums up this %(subject)s",
   "relationship": {"label": "2-4 words, e.g. close friends / one-sided crush / work only", "description": "what this %(subject)s is, and how you can tell"},
@@ -203,46 +206,10 @@ INSIGHT_SHAPE = '''{
   "red_flags": ["worrying sign, with evidence"],
   "conflicts": "how disagreements start and end, or that there are none",
   "trajectory": "how things changed over time, using the monthly numbers",
-  "advice": ["specific, actionable advice for %(me)s"],
+  "verdict": "the bottom line in 1-2 blunt sentences",
   "confidence": "low | medium | high",
   "confidence_reason": "what the judgement is based on and what's missing"
 }'''
-
-PRIVATE_INTEREST = ('{"from": "<other person>", "to": "%(me)s", "score": 0-100, "verdict": "short label", '
-                    '"evidence": ["quote or statistic, with date", "..."]}, '
-                    '{"from": "%(me)s", "to": "<other person>", "score": 0-100, "verdict": "...", "evidence": ["..."]}')
-GROUP_INTEREST = ('{"from": "<member>", "to": "%(me)s", "score": 0-100, "verdict": "how they treat me", '
-                  '"evidence": ["..."]} for the 3-5 members who interact with %(me)s most, then '
-                  '{"from": "%(me)s", "to": "the group", "score": 0-100, "verdict": "my engagement", "evidence": ["..."]}')
-
-
-def insight_prompt(report: dict, me: Optional[str], language: str) -> str:
-    me_name = member_name(report, me) or 'the chat owner'
-    private = report['private']
-    shape = INSIGHT_SHAPE % {
-        'subject': 'relationship' if private else 'group',
-        'interest': (PRIVATE_INTEREST if private else GROUP_INTEREST) % {'me': me_name},
-        'role': 'their role in this chat' if private else 'their role in the group, e.g. leader, joker, lurker',
-        'me': me_name}
-    return f'''You are a sharp, candid analyst of personal relationships and group dynamics. You read Telegram chats and \
-tell the owner the truth about them.
-
-The chat owner is {me_name} - "me" in what follows. This is a {'private chat between two people' if private else 'group chat'}.
-
-Rules:
-- Be objective and demanding: no flattery, no generic statements that would fit any chat. Name weaknesses, \
-one-sidedness and unhealthy patterns plainly - including {me_name}'s own.
-- Every judgement needs evidence: quote short messages with their date, or cite the exact statistics. Statistics are \
-exact; the transcript is a sample, so don't count things from it.
-- Interest scores (0-100) measure how much someone wants this {'relationship' if private else 'connection'}: \
-initiative, effort, reply speed, warmth, curiosity about the other. 50 = neutral/polite. Use the full range.
-- If evidence is thin, say so, keep scores near 50 and set confidence low.
-- If earlier analyses of single people are given, fold what they found into this read where the messages support it.
-- {'Include both people in "people".' if private else 'In "people", cover the 4-6 most important members, including me.'}
-- Write every text value in {LANGUAGES.get(language, 'English')}. Keep names as they appear in the chat.
-- Reply with ONLY a JSON object in exactly this shape:
-{shape}'''
-
 
 PERSON_SHAPE = '''{
   "headline": "one blunt sentence: who %(name)s is in this chat",
@@ -252,51 +219,65 @@ PERSON_SHAPE = '''{
   "weaknesses": ["...", "..."],
   "style": "how %(name)s communicates, in 2-3 sentences",
   "topics": ["what %(name)s talks about most", "..."],
-  "quotes": ["a short, characteristic message by %(name)s, with its date", "... (at most 4)"],%(relation)s
+  "quotes": ["a short, characteristic message by %(name)s, with its date", "... (at most 4)"],
+  "interest": [%(interest)s],
+  "green_flags": ["healthy sign in how %(name)s behaves, with evidence"],
+  "red_flags": ["worrying sign in how %(name)s behaves, with evidence"],
   "trajectory": "how %(name)s's activity and tone changed over time, using the numbers",
-  "advice": ["%(advice)s", "..."],
+  "verdict": "the bottom line on %(name)s in 1-2 blunt sentences",
   "group_note": "ONE sentence, at most 200 characters: what %(name)s reveals about the %(subject)s that a read of the whole chat would likely miss - or an empty string",
   "confidence": "low | medium | high",
   "confidence_reason": "what the judgement is based on and what's missing"
 }'''
 
-PERSON_RELATION = '''
-  "interest": [{"from": "%(name)s", "to": "%(me)s", "score": 0-100, "verdict": "short label", "evidence": ["quote or statistic, with date", "..."]}, {"from": "%(me)s", "to": "%(name)s", "score": 0-100, "verdict": "...", "evidence": ["..."]}],
-  "green_flags": ["healthy sign in how %(name)s treats %(me)s or the %(subject)s, with evidence"],
-  "red_flags": ["worrying sign, with evidence"],'''
+TONE = '''You are a detached, blunt analyst of relationships and group dynamics. You read Telegram chats and report \
+on them like a neutral outside observer.
 
-SELF_RELATION = '''
-  "blind_spots": ["how the others probably see %(name)s that %(name)s may not notice, with evidence"],'''
+Rules:
+- Write in the third person about everyone, by name. Never address the reader ("you") and never write as anyone \
+("I", "me", "we"). No one in the chat is the client.
+- Be direct and get to the point. Don't soften anything or spare anyone's feelings; no flattery, no advice, no \
+generic statements that would fit any chat. Name weaknesses, one-sidedness and unhealthy patterns plainly.
+- Every judgement needs evidence: quote short messages with their date, or cite the exact statistics. Statistics are \
+exact; the transcript is a sample, so don't count things from it.
+- Interest scores (0-100) measure how much someone wants the connection with someone else: initiative, effort, reply \
+speed, warmth, curiosity about the other. 50 = neutral/polite. Use the full range.
+- If evidence is thin, say so, keep scores near 50 and set confidence low.'''
 
 
-def person_prompt(report: dict, me: Optional[str], person: str, language: str) -> str:
-    me_name = member_name(report, me) or 'the chat owner'
+def _rules_end(language: str, shape: str) -> str:
+    return f'''- Write every text value in {LANGUAGES.get(language, 'English')}. Keep names as they appear in the chat.
+- Reply with ONLY a JSON object in exactly this shape:
+{shape}'''
+
+
+def insight_prompt(report: dict, language: str) -> str:
+    private = report['private']
+    shape = INSIGHT_SHAPE % {
+        'subject': 'relationship' if private else 'group',
+        'interest': INTEREST + (', ... - both directions between the two people' if private else
+                                ', ... - both directions for the 3-4 most important pairs of members'),
+        'role': 'their role in this chat' if private else 'their role in the group, e.g. leader, joker, lurker'}
+    return f'''{TONE}
+- This is a {'private chat between two people: analyse their relationship' if private else 'group chat: analyse the whole group'}.
+- If earlier analyses of single people are given, fold what they found into this read where the messages support it.
+- {'Include both people in "people".' if private else 'In "people", cover the 4-6 most important members.'}
+{_rules_end(language, shape)}'''
+
+
+def person_prompt(report: dict, person: str, language: str) -> str:
     name = member_name(report, person) or 'this person'
-    is_me = person == me
     subject = 'relationship' if report['private'] else 'group'
     shape = PERSON_SHAPE % {
         'name': name, 'subject': subject,
-        'relation': (SELF_RELATION if is_me else PERSON_RELATION) % {'name': name, 'me': me_name, 'subject': subject},
-        'advice': f'specific, actionable advice for {name} to improve' if is_me else
-                  f'specific, actionable advice for {me_name} on dealing with {name}'}
-    return f'''You are a sharp, candid analyst of personal relationships and group dynamics. You read Telegram chats and \
-tell the owner the truth about them.
-
-The chat owner is {me_name} - "me" in what follows. This is a {'private chat between two people' if report['private'] else 'group chat'}. \
-Analyse ONE person in depth: {name}{' - that is me, so be an honest mirror' if is_me else ''}.
-
-Rules:
-- Be objective and demanding: no flattery, no generic statements that would fit anyone. Name weaknesses and unhealthy \
-patterns plainly.
-- Every judgement needs evidence: quote short messages with their date, or cite the exact statistics. Statistics are \
-exact; the transcript is {name}'s messages with what they replied to, sampled, so don't count things from it.
-- Interest scores (0-100) measure how much someone wants this connection: initiative, effort, reply speed, warmth, \
-curiosity about the other. 50 = neutral/polite. Use the full range.
-- If evidence is thin, say so, keep scores near 50 and set confidence low.
+        'interest': INTEREST + (f', ... - both directions between {name} and the other person' if report['private'] else
+                                f', ... - both directions ({name} -> them and them -> {name}) for the 2-3 people {name} '
+                                f'interacts with most')}
+    return f'''{TONE}
+- This is a {'private chat between two people' if report['private'] else 'group chat'}. Analyse ONE person in depth: \
+{name}. The transcript is {name}'s messages with what they replied to, sampled.
 - Stay consistent with the earlier analysis of the whole chat (if given), but correct it where {name}'s messages show otherwise.
-- Write every text value in {LANGUAGES.get(language, 'English')}. Keep names as they appear in the chat.
-- Reply with ONLY a JSON object in exactly this shape:
-{shape}'''
+{_rules_end(language, shape)}'''
 
 
 def group_context(report: dict) -> str:
@@ -345,15 +326,14 @@ def parse_json(text: str) -> dict:
     return data
 
 
-async def insight_stream(report: dict, msgs: List[Msg], me: Optional[str], language: str,
-                         person: Optional[str] = None):
+async def insight_stream(report: dict, msgs: List[Msg], language: str, person: Optional[str] = None):
     """The whole chat, or one `person` in it. Yields {'type': 'progress', ...} while the AI works, then
     {'type': 'insight', 'insight': {...}}."""
-    transcript = sample_transcript(msgs, me, INSIGHT_CHARS, focus=person)
-    prompt = person_prompt(report, me, person, language) if person else insight_prompt(report, me, language)
+    transcript = sample_transcript(msgs, None, INSIGHT_CHARS, focus=person)  # neutral: nobody is marked "(me)"
+    prompt = person_prompt(report, person, language) if person else insight_prompt(report, language)
     known = group_context(report)
     messages = [{'role': 'system', 'content': prompt},
-                {'role': 'user', 'content': f"Chat: {report['title']}\n\nStatistics:\n{stats_brief(report, me, person)}\n\n"
+                {'role': 'user', 'content': f"Chat: {report['title']}\n\nStatistics:\n{stats_brief(report, None, person)}\n\n"
                                             + (f"{known}\n\n" if known else '') +
                                             f"Messages ({transcript.count(chr(10)) + 1} lines sampled):\n{transcript}\n\n"
                                             f"Now reply with the JSON object. Write every text value in "
