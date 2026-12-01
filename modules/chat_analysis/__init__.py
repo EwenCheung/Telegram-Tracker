@@ -2,7 +2,8 @@
 
 Analysing is plain code (fast): each chat's report is saved (analysing it again replaces it) and shown on the
 dashboard's "Chat analysis" tab, together with the analysed messages, so the AI insight and Ask AI can read it later.
-The AI insight is a separate, on-demand step. Both run as background jobs whose progress every open dashboard polls.
+The AI insight is a separate, on-demand step - for the whole chat and for single people in it, queued and run one
+at a time. All of it runs as background jobs whose progress every open dashboard polls.
 AI features use any OpenAI-compatible API: AI_API_KEY, AI_MODEL, AI_BASE_URL (default: OpenAI) - see ai.py.
 """
 import asyncio
@@ -36,7 +37,10 @@ class ChatAnalysis:
         self.app = app
         with open(os.path.join(HERE, 'schema.sql')) as f:
             app.db.apply_schema(f.read())
-        self.jobs = {}  # 'analyse' (one at a time, to stay within memory) and 'insight:<report id>' -> state
+        # 'analyse' (one at a time, to stay within memory) and 'insight:<report id>:group|person:<id>' -> state
+        self.jobs = {}
+        self._tasks = {}  # job key -> asyncio task, to cancel a queued AI job
+        self._ai_turn = asyncio.Lock()  # AI jobs wait here and run one at a time, first come first served
         self._cache = (None, None)  # (report id, messages) - the last chat the AI read
 
         app.command('analyse', 'Analyse a chat', '[chat name]')(self.cmd_analyse)
@@ -51,6 +55,8 @@ class ChatAnalysis:
         app.api('/chat-analysis/api/jobs', self.api_jobs)
         app.api('/chat-analysis/api/analyse', self.api_analyse, method='POST')
         app.api('/chat-analysis/api/insight', self.api_insight, method='POST')
+        app.api('/chat-analysis/api/insight', self.api_remove_insight, method='DELETE')
+        app.api('/chat-analysis/api/jobs', self.api_cancel_job, method='DELETE')
         app.api('/chat-analysis/api/ask', self.api_ask, method='POST')
         app.api('/chat-analysis/api/conversation', self.api_conversation)
         app.api('/chat-analysis/api/conversation', self.api_clear_conversation, method='DELETE')
@@ -109,16 +115,18 @@ class ChatAnalysis:
 
     # --- Background jobs: every dashboard polls /api/jobs, so they all show the same progress ---
 
-    def _job(self, key: str, target: str, work, on_done=None):
-        """Start `await work(update)` in the background as job `key`, or return why not: that job is still running,
-        or it just finished for the same target (COOLDOWN stops a double click or a second device repeating it)."""
+    def _job(self, key: str, target: str, work, on_done=None, queue: asyncio.Lock = None):
+        """Start `await work(update)` in the background as job `key`, or return why not: that job is still queued or
+        running, or it just finished for the same target (COOLDOWN stops a double click or a second device repeating
+        it). With `queue`, the job waits for its turn on that lock first."""
         old, now = self.jobs.get(key), time.time()
         if old and old['finished'] is None:
-            return BUSY if key == 'analyse' else 'Already generating - it shows here when done.'
+            return BUSY if key == 'analyse' else 'Already queued or running.'
         if old and old['target'] == target and not old['error'] and now - old['finished'] < COOLDOWN:
             return f"That was just done - try again in {math.ceil(COOLDOWN - (now - old['finished']))}s."
         state = self.jobs[key] = {'key': key, 'target': target, 'title': '', 'step': 'Starting', 'detail': '',
-                                  'progress': 0.0, 'started': now, 'finished': None, 'error': None, 'result': None}
+                                  'progress': 0.0, 'started': now, 'finished': None, 'error': None, 'result': None,
+                                  'queued': queue is not None}
 
         async def update(step: str, progress: float = None, detail: str = '', **extra):
             """progress: 0-1, or None while it can't be measured (the bar then just shows it's working)."""
@@ -126,14 +134,22 @@ class ChatAnalysis:
 
         async def run():
             try:
-                state.update(result=await work(update), progress=1.0)
+                if queue:
+                    async with queue:
+                        state.update(queued=False, started=time.time(), step='Starting')
+                        state.update(result=await work(update), progress=1.0)
+                else:
+                    state.update(result=await work(update), progress=1.0)
+            except asyncio.CancelledError:
+                state['error'] = 'Cancelled'
             except Exception as e:
                 state['error'] = str(e) or type(e).__name__
             finally:
                 state['finished'] = time.time()
+                self._tasks.pop(key, None)
             if on_done:
                 await on_done(state)
-        asyncio.ensure_future(run())
+        self._tasks[key] = asyncio.ensure_future(run())
         return None
 
     def _bot_job(self, say, target: str, work):
@@ -163,8 +179,18 @@ class ChatAnalysis:
         now = time.time()
         for key in [k for k, j in self.jobs.items() if j['finished'] and now - j['finished'] > 600]:
             del self.jobs[key]
-        return {'jobs': [{**j, 'elapsed': (j['finished'] or now) - j['started'],
-                          'ago': now - j['finished'] if j['finished'] else None} for j in self.jobs.values()]}
+        waiting = sorted((j['started'], k) for k, j in self.jobs.items() if j.get('queued') and not j['finished'])
+        position = {k: i + 1 for i, (_, k) in enumerate(waiting)}  # 1 = next in line
+        return {'jobs': [{**j, 'elapsed': (j['finished'] or now) - j['started'], 'position': position.get(k),
+                          'ago': now - j['finished'] if j['finished'] else None} for k, j in self.jobs.items()]}
+
+    def api_cancel_job(self, query: dict):
+        """Cancel a queued AI job. A running one finishes: its answer is already being paid for."""
+        key, job = query.get('key', ''), self.jobs.get(query.get('key', ''))
+        if not job or not job.get('queued') or job['finished'] or key not in self._tasks:
+            return {'error': 'Only waiting jobs can be cancelled'}
+        self._tasks[key].cancel()
+        return {'ok': True}
 
     async def _analyse_chat(self, update, chat_id: int, days: int) -> str:
         await update('Opening the chat', 0.02)
@@ -312,27 +338,76 @@ class ChatAnalysis:
         return request, key, report, msgs, me
 
     def api_insight(self, query: dict, body: bytes):
-        """Starts the AI insight as a background job (one per report); progress comes from /api/jobs."""
+        """Queue AI analyses: body {id, me, language, targets: ['group', '<member id>', ...]}. Each target is its own
+        job (blocked only if that same one is already queued or running); they run one at a time, in order.
+        Returns {'queued': [targets], 'errors': {target: why}}."""
         try:
             request, key, report, msgs, me = self._ai_inputs(body)
         except ValueError as e:
             return {'error': str(e)}
         language = request.get('language') if request.get('language') in ai.LANGUAGES else 'en'
+        members = {m['id'] for m in report['members']}
+        targets = [str(t) for t in request.get('targets') or ['group']][:50]
+        queued, errors = [], {}
+        for target in dict.fromkeys(targets):  # once each, in the order picked
+            if target != 'group' and target not in members:
+                errors[target] = 'Not a member of this chat'
+                continue
+            error = self._job(f'insight:{key}:' + (target if target == 'group' else 'person:' + target),
+                              f'{key}:{target}:{language}:{me}', self._insight_work(key, target, msgs, me, language),
+                              queue=self._ai_turn)
+            if error:
+                errors[target] = error
+            else:
+                queued.append(target)
+        return {'queued': queued, 'errors': errors}
+
+    def _insight_work(self, key: str, target: str, msgs, me, language: str):
+        person = None if target == 'group' else target
 
         async def work(update):
+            report = self._report(key)  # read when its turn comes, so it sees analyses that finished meanwhile
+            if report is None:
+                raise ValueError('The report was deleted')
             await update('Reading the messages', 0.05, title=report['title'])
-            async for event in ai.insight_stream(report, msgs, me, language):
+            async for event in ai.insight_stream(report, msgs, me, language, person):
                 if event['type'] == 'progress':
                     await update(*insight_step(event))
                 elif event['type'] == 'insight':
                     await update('Saving', 0.98)
-                    saved = self._report(key) or report
-                    saved['insight'] = {**event['insight'], 'language': language, 'me': me, 'model': ai.model(),
-                                        'created': datetime.now().astimezone().isoformat()}
-                    self._update_report(key, saved)
+                    self._save_insight(key, person, {**event['insight'], 'language': language, 'me': me,
+                                                     'model': ai.model(),
+                                                     'created': datetime.now().astimezone().isoformat()})
             return key
-        error = self._job('insight:' + key, f'{key}:{language}:{me}', work)
-        return {'error': error} if error else {'ok': True}
+        return work
+
+    def _save_insight(self, key: str, person, insight: dict):
+        """Group: replaces the group insight, which now includes the notes from personal analyses, so they're cleared.
+        Person: kept next to the others; its note about the group is added to the (capped) notes."""
+        report = self._report(key)
+        if report is None:
+            return
+        if person is None:
+            report['insight'] = insight
+            report['group_notes'] = []
+        else:
+            ai.add_note(report, person, insight.pop('group_note', ''))
+            report.setdefault('people_insights', {})[person] = insight
+        self._update_report(key, report)
+
+    def api_remove_insight(self, query: dict):
+        """Delete one saved AI analysis: ?id=<report>&target=group|<member id>."""
+        key, target = query.get('id', ''), query.get('target', '')
+        report = self._report(key)
+        if report is None:
+            return {'error': 'Report not found'}
+        if target == 'group':
+            report.pop('insight', None)
+        else:
+            (report.get('people_insights') or {}).pop(target, None)
+            report['group_notes'] = [n for n in report.get('group_notes') or [] if n['id'] != target]
+        self._update_report(key, report)
+        return {'ok': True}
 
     def _conversation(self, key: str) -> list:
         r = self.app.db.execute('SELECT messages FROM chat_analysis_conversations WHERE id = ?', (key,)).fetchone()

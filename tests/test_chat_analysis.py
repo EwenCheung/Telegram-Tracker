@@ -102,7 +102,7 @@ class JobTest(unittest.TestCase):
 
     def test_one_analysis_at_a_time_with_cooldown(self):
         ca = ChatAnalysis.__new__(ChatAnalysis)  # just the job logic: no Telegram, no database
-        ca.jobs = {}
+        ca.jobs, ca._tasks = {}, {}
 
         async def scenario():
             gate = asyncio.Event()
@@ -137,6 +137,54 @@ class JobTest(unittest.TestCase):
             gate.set()
             await asyncio.sleep(0.01)
         asyncio.run(scenario())
+
+    def test_ai_jobs_queue_one_at_a_time(self):
+        ca = ChatAnalysis.__new__(ChatAnalysis)
+        ca.jobs, ca._tasks = {}, {}
+        order = []
+
+        async def scenario():
+            turn, gate = asyncio.Lock(), asyncio.Event()
+
+            def work(name):
+                async def run(update):
+                    order.append(name)
+                    await update('Thinking it through', 0.3)
+                    await gate.wait()
+                    return name
+                return run
+
+            for name in ('alice', 'bob', 'carol'):  # three people picked at once
+                self.assertIsNone(ca._job('insight:r:person:' + name, name, work(name), queue=turn))
+            self.assertIn('Already queued', ca._job('insight:r:person:bob', 'bob', work('bob'), queue=turn))
+            await asyncio.sleep(0.01)
+            jobs = {j['key'].rsplit(':', 1)[1]: j for j in ca.api_jobs({})['jobs']}
+            self.assertEqual(order, ['alice'])  # one at a time
+            self.assertEqual((jobs['alice']['queued'], jobs['alice']['step']), (False, 'Thinking it through'))
+            self.assertEqual((jobs['bob']['position'], jobs['carol']['position']), (1, 2))
+            self.assertIn('Only waiting', ca.api_cancel_job({'key': 'insight:r:person:alice'})['error'])
+            self.assertEqual(ca.api_cancel_job({'key': 'insight:r:person:bob'}), {'ok': True})
+            gate.set()
+            await asyncio.sleep(0.05)
+            self.assertEqual(order, ['alice', 'carol'])  # bob was cancelled while waiting
+            self.assertEqual(ca.jobs['insight:r:person:bob']['error'], 'Cancelled')
+            self.assertEqual(ca.jobs['insight:r:person:carol']['result'], 'carol')
+        asyncio.run(scenario())
+
+    def test_saving_keeps_every_analysis(self):
+        ca = ChatAnalysis.__new__(ChatAnalysis)
+        stored = {'members': [], 'insight': {'headline': 'old group'}}
+        ca._report = lambda key: stored
+        ca._update_report = lambda key, report: None
+        ca._save_insight('r', 'a', {'headline': 'Alice', 'group_note': 'Alice holds the group together'})
+        ca._save_insight('r', 'b', {'headline': 'Bob', 'group_note': ''})
+        self.assertEqual(set(stored['people_insights']), {'a', 'b'})  # B didn't replace A
+        self.assertNotIn('group_note', stored['people_insights']['a'])
+        self.assertEqual([n['id'] for n in stored['group_notes']], ['a'])
+        self.assertEqual(stored['insight']['headline'], 'old group')
+        ca._save_insight('r', None, {'headline': 'new group'})  # a new group read includes the notes
+        self.assertEqual((stored['insight']['headline'], stored['group_notes']), ('new group', []))
+        self.assertEqual(set(stored['people_insights']), {'a', 'b'})
 
     def test_insight_progress_only_moves_forward(self):
         events = [{'stage': 'reading', 'lines': 900}] + \

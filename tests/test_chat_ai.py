@@ -88,5 +88,45 @@ class StorageTest(unittest.TestCase):
         self.assertIsNone(guess_me(r))
 
 
+
+class PersonAnalysisTest(unittest.TestCase):
+
+    def setUp(self):
+        self.report = analysis.analyse(chat(), True)
+        self.report['title'] = 'Alice'
+
+    def test_notes_about_the_group_stay_small(self):
+        r = {'members': []}
+        for i in range(12):
+            ai.add_note(r, f'p{i}', f'note {i} ' + 'x' * 500)
+        self.assertEqual(len(r['group_notes']), ai.MAX_NOTES)  # newest kept
+        self.assertEqual(r['group_notes'][-1]['id'], 'p11')
+        self.assertTrue(all(len(n['note']) <= ai.NOTE_CHARS for n in r['group_notes']))
+        ai.add_note(r, 'p11', 'changed my mind')  # same person: replaced, not added
+        self.assertEqual([n['note'] for n in r['group_notes'] if n['id'] == 'p11'], ['changed my mind'])
+        ai.add_note(r, 'p10', '')  # nothing new about the group: their old note goes
+        self.assertNotIn('p10', [n['id'] for n in r['group_notes']])
+        r['people_insights'] = {f'p{i}': {'headline': 'h' * 900, 'role': 'r'} for i in range(20)}
+        self.assertLess(len(ai.group_context(r)), 4000)  # capped however many people were analysed
+
+    def test_person_transcript_follows_that_person(self):
+        msgs = chat() + [Msg(6, T0 + timedelta(days=7), 'bob', 'Bob', 'text', 'unrelated', None)] * 5
+        text = ai.sample_transcript(msgs, 'ewen', 10_000, focus='alice')
+        self.assertIn('Alice: haha', text)
+        self.assertIn('Ewen (me): dinner sat?', text)  # what she replied to
+        self.assertEqual(text.count('unrelated'), 1)  # only the reply right after her, not the rest of the chat
+
+    def test_person_prompt(self):
+        other = ai.person_prompt(self.report, 'ewen', 'alice', 'en')
+        self.assertIn('Analyse ONE person in depth: Alice', other)
+        self.assertIn('"interest"', other)
+        self.assertIn('advice for Ewen on dealing with Alice', other)
+        mine = ai.person_prompt(self.report, 'ewen', 'ewen', 'zh')
+        self.assertIn('honest mirror', mine)
+        self.assertIn('"blind_spots"', mine)
+        self.assertNotIn('"interest"', mine)
+        self.assertIn('简体中文', mine)
+
+
 if __name__ == '__main__':
     unittest.main()

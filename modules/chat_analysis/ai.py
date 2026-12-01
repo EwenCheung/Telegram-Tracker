@@ -1,6 +1,6 @@
 """AI features for chat analysis, through any OpenAI-compatible API (AI_API_KEY, AI_MODEL, AI_BASE_URL).
 
-- insight_stream: a candid, evidence-based read of the relationship / group (JSON for the dashboard)
+- insight_stream: a candid, evidence-based read of the relationship / group, or of one person in it (JSON)
 - ask_stream: a chatbot that answers questions about the chat, searching it with tools (like ChatLab's agent)
 
 Network calls are blocking (urllib) and run in a thread; the async generators stream progress to the dashboard.
@@ -19,6 +19,8 @@ from typing import Dict, List, Optional
 from .analysis import Msg
 
 INSIGHT_CHARS = 36_000      # ponytail: transcript sizes are fixed budgets; make them settings if models vary a lot
+NOTE_CHARS = 200            # a personal analysis adds at most one note this long to the group view
+MAX_NOTES = 8               # ... and the group view keeps at most this many (newest)
 TOOL_RESULT_CHARS = 14_000
 MAX_TOOL_ROUNDS = 6
 HISTORY_TURNS = 10          # earlier questions and answers the chatbot remembers
@@ -120,9 +122,17 @@ def fmt(i: int, m: Msg, me: Optional[str]) -> str:
     return f"[#{i}] {m.time:%Y-%m-%d %H:%M} {m.name}{' (me)' if m.sender == me else ''}: {text}"
 
 
-def sample_transcript(msgs: List[Msg], me: Optional[str], budget: int) -> str:
-    """Whole chat if it fits; otherwise the most recent half plus evenly spaced stretches from the rest."""
-    lines = [fmt(i, m, me) for i, m in enumerate(msgs) if m.text]
+def sample_transcript(msgs: List[Msg], me: Optional[str], budget: int, focus: Optional[str] = None) -> str:
+    """Whole chat if it fits; otherwise the most recent half plus evenly spaced stretches from the rest.
+    focus: a person's id - only their messages, each with the 2 before and 1 after it (what they reply to)."""
+    keep = range(len(msgs))
+    if focus:
+        near = set()
+        for i, m in enumerate(msgs):
+            if m.sender == focus:
+                near.update(range(max(0, i - 2), min(len(msgs), i + 2)))
+        keep = sorted(near)
+    lines = [fmt(i, msgs[i], me) for i in keep if msgs[i].text]
     if sum(len(l) + 1 for l in lines) <= budget:
         return '\n'.join(lines)
     recent, size = [], 0
@@ -150,14 +160,17 @@ def _dur(seconds) -> str:
     return f'{m // 60}h {m % 60}m' if m >= 60 else f'{m}m {int(seconds) % 60}s'
 
 
-def stats_brief(report: dict, me: Optional[str]) -> str:
-    """The exact numbers from the analysis, as compact text for the AI."""
+def stats_brief(report: dict, me: Optional[str], focus: Optional[str] = None) -> str:
+    """The exact numbers from the analysis, as compact text for the AI (always including `focus`)."""
     o = report['overview']
     out = [f"{o['messages']:,} messages from {o['first'][:10]} to {o['last'][:10]} ({o['span_days']} days, "
            f"active on {o['active_days']}), {o['conversations']} conversations (a new one starts after 6h+ silence), "
            f"{o['members']} people. Busiest hour {o['peak_hour']}:00, {o['weekend_share']:.0%} on weekends, "
            f"{o['night_share']:.0%} between 00:00 and 06:00.", 'Per person:']
-    for m in report['members'][:12]:
+    shown = report['members'][:12]
+    if focus and focus not in [m['id'] for m in shown]:
+        shown += [m for m in report['members'] if m['id'] == focus]
+    for m in shown:
         out.append(f"- {m['name']}{' (me)' if m['id'] == me else ''}: {m['messages']:,} messages ({m['share']:.0%}), "
                    f"avg {m['avg_length']} chars, started {m['started']} conversations, had the last word {m['ended']}x, "
                    f"broke a 24h+ silence {m['ice_breaks']}x, wrote again after 30m+ without a reply {m['follow_ups']}x, "
@@ -224,10 +237,98 @@ exact; the transcript is a sample, so don't count things from it.
 - Interest scores (0-100) measure how much someone wants this {'relationship' if private else 'connection'}: \
 initiative, effort, reply speed, warmth, curiosity about the other. 50 = neutral/polite. Use the full range.
 - If evidence is thin, say so, keep scores near 50 and set confidence low.
+- If earlier analyses of single people are given, fold what they found into this read where the messages support it.
 - {'Include both people in "people".' if private else 'In "people", cover the 4-6 most important members, including me.'}
 - Write every text value in {LANGUAGES.get(language, 'English')}. Keep names as they appear in the chat.
 - Reply with ONLY a JSON object in exactly this shape:
 {shape}'''
+
+
+PERSON_SHAPE = '''{
+  "headline": "one blunt sentence: who %(name)s is in this chat",
+  "role": "2-4 words, e.g. the organiser / quiet observer / peacemaker",
+  "personality": ["trait", "..."],
+  "strengths": ["...", "..."],
+  "weaknesses": ["...", "..."],
+  "style": "how %(name)s communicates, in 2-3 sentences",
+  "topics": ["what %(name)s talks about most", "..."],
+  "quotes": ["a short, characteristic message by %(name)s, with its date", "... (at most 4)"],%(relation)s
+  "trajectory": "how %(name)s's activity and tone changed over time, using the numbers",
+  "advice": ["%(advice)s", "..."],
+  "group_note": "ONE sentence, at most 200 characters: what %(name)s reveals about the %(subject)s that a read of the whole chat would likely miss - or an empty string",
+  "confidence": "low | medium | high",
+  "confidence_reason": "what the judgement is based on and what's missing"
+}'''
+
+PERSON_RELATION = '''
+  "interest": [{"from": "%(name)s", "to": "%(me)s", "score": 0-100, "verdict": "short label", "evidence": ["quote or statistic, with date", "..."]}, {"from": "%(me)s", "to": "%(name)s", "score": 0-100, "verdict": "...", "evidence": ["..."]}],
+  "green_flags": ["healthy sign in how %(name)s treats %(me)s or the %(subject)s, with evidence"],
+  "red_flags": ["worrying sign, with evidence"],'''
+
+SELF_RELATION = '''
+  "blind_spots": ["how the others probably see %(name)s that %(name)s may not notice, with evidence"],'''
+
+
+def person_prompt(report: dict, me: Optional[str], person: str, language: str) -> str:
+    me_name = member_name(report, me) or 'the chat owner'
+    name = member_name(report, person) or 'this person'
+    is_me = person == me
+    subject = 'relationship' if report['private'] else 'group'
+    shape = PERSON_SHAPE % {
+        'name': name, 'subject': subject,
+        'relation': (SELF_RELATION if is_me else PERSON_RELATION) % {'name': name, 'me': me_name, 'subject': subject},
+        'advice': f'specific, actionable advice for {name} to improve' if is_me else
+                  f'specific, actionable advice for {me_name} on dealing with {name}'}
+    return f'''You are a sharp, candid analyst of personal relationships and group dynamics. You read Telegram chats and \
+tell the owner the truth about them.
+
+The chat owner is {me_name} - "me" in what follows. This is a {'private chat between two people' if report['private'] else 'group chat'}. \
+Analyse ONE person in depth: {name}{' - that is me, so be an honest mirror' if is_me else ''}.
+
+Rules:
+- Be objective and demanding: no flattery, no generic statements that would fit anyone. Name weaknesses and unhealthy \
+patterns plainly.
+- Every judgement needs evidence: quote short messages with their date, or cite the exact statistics. Statistics are \
+exact; the transcript is {name}'s messages with what they replied to, sampled, so don't count things from it.
+- Interest scores (0-100) measure how much someone wants this connection: initiative, effort, reply speed, warmth, \
+curiosity about the other. 50 = neutral/polite. Use the full range.
+- If evidence is thin, say so, keep scores near 50 and set confidence low.
+- Stay consistent with the earlier analysis of the whole chat (if given), but correct it where {name}'s messages show otherwise.
+- Write every text value in {LANGUAGES.get(language, 'English')}. Keep names as they appear in the chat.
+- Reply with ONLY a JSON object in exactly this shape:
+{shape}'''
+
+
+def group_context(report: dict) -> str:
+    """What the earlier analyses found, for the next one - capped, so it never grows with the number of analyses."""
+    out = []
+    group = report.get('insight') or {}
+    if group:
+        rel = group.get('relationship') or {}
+        out.append(f"Earlier analysis of the whole chat: {str(group.get('headline', ''))[:300]} "
+                   f"{str(rel.get('description', ''))[:400]}")
+    people = report.get('people_insights') or {}
+    if people:
+        out.append('Earlier analyses of single people:')
+        for pid, p in list(people.items())[-MAX_NOTES:]:
+            out.append(f"- {member_name(report, pid) or pid} ({str(p.get('role', ''))[:40]}): "
+                       f"{str(p.get('headline', ''))[:NOTE_CHARS]}")
+    notes = report.get('group_notes') or []
+    if notes:
+        out.append('Found by the analyses of single people, about the whole chat:')
+        out += [f"- {n['note']}" for n in notes[-MAX_NOTES:]]
+    return '\n'.join(out)
+
+
+def add_note(report: dict, person: str, note) -> None:
+    """Keep a personal analysis's finding about the group: one per person, at most MAX_NOTES, each capped."""
+    note = ' '.join(str(note or '').split())
+    if len(note) > NOTE_CHARS:
+        note = note[:NOTE_CHARS - 1].rstrip() + '…'
+    notes = [n for n in report.get('group_notes') or [] if n['id'] != person]
+    if note:
+        notes.append({'id': person, 'note': note, 'created': datetime.now().astimezone().isoformat()})
+    report['group_notes'] = notes[-MAX_NOTES:]
 
 
 def parse_json(text: str) -> dict:
@@ -244,11 +345,16 @@ def parse_json(text: str) -> dict:
     return data
 
 
-async def insight_stream(report: dict, msgs: List[Msg], me: Optional[str], language: str):
-    """Yields {'type': 'progress', ...} while the AI works, then {'type': 'insight', 'insight': {...}}."""
-    transcript = sample_transcript(msgs, me, INSIGHT_CHARS)
-    messages = [{'role': 'system', 'content': insight_prompt(report, me, language)},
-                {'role': 'user', 'content': f"Chat: {report['title']}\n\nStatistics:\n{stats_brief(report, me)}\n\n"
+async def insight_stream(report: dict, msgs: List[Msg], me: Optional[str], language: str,
+                         person: Optional[str] = None):
+    """The whole chat, or one `person` in it. Yields {'type': 'progress', ...} while the AI works, then
+    {'type': 'insight', 'insight': {...}}."""
+    transcript = sample_transcript(msgs, me, INSIGHT_CHARS, focus=person)
+    prompt = person_prompt(report, me, person, language) if person else insight_prompt(report, me, language)
+    known = group_context(report)
+    messages = [{'role': 'system', 'content': prompt},
+                {'role': 'user', 'content': f"Chat: {report['title']}\n\nStatistics:\n{stats_brief(report, me, person)}\n\n"
+                                            + (f"{known}\n\n" if known else '') +
                                             f"Messages ({transcript.count(chr(10)) + 1} lines sampled):\n{transcript}\n\n"
                                             f"Now reply with the JSON object. Write every text value in "
                                             f"{LANGUAGES.get(language, 'English')}, and keep people's names exactly as "
@@ -382,9 +488,8 @@ def ask_prompt(report: dict, msgs: List[Msg], me: Optional[str]) -> str:
         if size > 6000 or len(recent) >= 60:
             break
         recent.insert(0, line)
-    insight = report.get('insight') or {}
-    known = f"\nEarlier AI insight: {insight.get('headline', '')} {insight.get('communication', {}).get('summary', '')}" \
-        if insight else ''
+    known = group_context(report)
+    known = '\n' + known if known else ''
     return f'''You help {me_name} understand their Telegram {'private chat' if report['private'] else 'group chat'} \
 "{report['title']}". Today is {datetime.now().astimezone():%A %d %B %Y} (Singapore time). "Me", "I" or "我" in a \
 question means {me_name}.
