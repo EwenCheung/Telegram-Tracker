@@ -538,7 +538,10 @@
         <section class="card" id="ai-overview" aria-labelledby="ai-title">
           <div class="card-head">
             <h2 id="ai-title">AI analysis</h2>
-            <button class="action primary" id="ai-open-picker" type="button">＋ Analyse…</button>
+            <div class="chips">
+              <button class="action danger" id="ai-delete-all" type="button">Delete all</button>
+              <button class="action primary" id="ai-open-picker" type="button">＋ Analyse…</button>
+            </div>
           </div>
           <div class="hero" id="ai-empty">
             <h3>A candid read on this chat - and on each person in it</h3>
@@ -1109,7 +1112,7 @@
     const targets = aiTargets(r);
     const any = targets.length > 1 || r.insight || activeJob(r, 'group');
     $('ai-empty').hidden = !!any;
-    $('ai-list').hidden = $('ai-pane').hidden = $('ai-open-picker').hidden = !any;
+    $('ai-list').hidden = $('ai-pane').hidden = $('ai-open-picker').hidden = $('ai-delete-all').hidden = !any;
     const sig = [r.id, aiSel, ...targets.map((t) => t + ':' + ((aiData(r, t) || {}).created || ''))].join('|');
     if (sig !== aiRowsSig) {
       aiRowsSig = sig;
@@ -1240,6 +1243,13 @@
   $('pick-none').addEventListener('click', () => { picked.clear(); drawPicker(); });
   $('ai-picker-close').addEventListener('click', () => { $('ai-picker').hidden = true; });
   $('ai-open-picker').addEventListener('click', () => openAIPicker());
+  $('ai-delete-all').addEventListener('click', async () => {
+    const r = current;
+    if (!r || !confirm('Delete every AI analysis of this chat (group and people)? The statistics stay.')) return;
+    try { await getJSON(`/chat-analysis/api/insight?id=${encodeURIComponent(r.id)}&target=all`, { method: 'DELETE' }); }
+    catch (e) { status('Could not delete: ' + e.message, true); }
+    open(r.id);
+  });
   $('ai-start').addEventListener('click', () => openAIPicker(['group']));
   $('me').addEventListener('change', drawPicker);
   $('lang').addEventListener('change', () => { try { localStorage.setItem('lang', $('lang').value); } catch (e) {} });

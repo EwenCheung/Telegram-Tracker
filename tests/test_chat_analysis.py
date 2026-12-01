@@ -185,6 +185,8 @@ class JobTest(unittest.TestCase):
         ca._save_insight('r', None, {'headline': 'new group'})  # a new group read includes the notes
         self.assertEqual((stored['insight']['headline'], stored['group_notes']), ('new group', []))
         self.assertEqual(set(stored['people_insights']), {'a', 'b'})
+        ca.api_remove_insight({'id': 'r', 'target': 'all'})
+        self.assertFalse({'insight', 'people_insights', 'group_notes'} & set(stored))
 
     def test_insight_progress_only_moves_forward(self):
         events = [{'stage': 'reading', 'lines': 900}] + \

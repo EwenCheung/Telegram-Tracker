@@ -396,12 +396,15 @@ class ChatAnalysis:
         self._update_report(key, report)
 
     def api_remove_insight(self, query: dict):
-        """Delete one saved AI analysis: ?id=<report>&target=group|<member id>."""
+        """Delete saved AI analyses: ?id=<report>&target=group|<member id>|all."""
         key, target = query.get('id', ''), query.get('target', '')
         report = self._report(key)
         if report is None:
             return {'error': 'Report not found'}
-        if target == 'group':
+        if target == 'all':
+            for k in ('insight', 'people_insights', 'group_notes'):
+                report.pop(k, None)
+        elif target == 'group':
             report.pop('insight', None)
         else:
             (report.get('people_insights') or {}).pop(target, None)
