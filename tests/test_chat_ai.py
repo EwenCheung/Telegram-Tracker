@@ -69,7 +69,7 @@ class InsightHelpersTest(unittest.TestCase):
         prompt = ai.insight_prompt(r, 'zh')
         self.assertIn('third person', prompt)
         self.assertNotIn('Ewen', prompt)  # neutral: nobody is the client
-        self.assertIn('简体中文', prompt)
+        self.assertIn('Simplified Chinese', prompt)
         self.assertIn('both directions between the two people', prompt)
         self.assertIn('Ewen (me): 3 messages', ai.stats_brief(r, 'ewen'))
 
@@ -122,7 +122,7 @@ class PersonAnalysisTest(unittest.TestCase):
         self.assertIn('Analyse ONE person in depth: Alice', p)
         self.assertIn('both directions between Alice and the other person', p)  # how they feel about her too
         self.assertNotIn('advice', p.split('Reply with ONLY')[1])
-        self.assertIn('简体中文', p)
+        self.assertIn('Simplified Chinese', p)
 
 
 if __name__ == '__main__':

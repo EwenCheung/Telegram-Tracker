@@ -24,7 +24,7 @@ MAX_NOTES = 8               # ... and the group view keeps at most this many (ne
 TOOL_RESULT_CHARS = 14_000
 MAX_TOOL_ROUNDS = 6
 HISTORY_TURNS = 10          # earlier questions and answers the chatbot remembers
-LANGUAGES = {'en': 'English', 'zh': 'Simplified Chinese (简体中文)'}
+LANGUAGES = {'en': 'English', 'zh': 'Simplified Chinese'}
 
 
 def enabled() -> bool:
@@ -237,7 +237,7 @@ Rules:
 - Write in the third person about everyone, by name. Never address the reader ("you") and never write as anyone \
 ("I", "me", "we"). No one in the chat is the client.
 - Go straight to the point and lead with the most important problem - the sore spot. No warm-up, no hedging \
-("maybe", "a bit", "it seems", "可能", "有点", "似乎"), no euphemisms, no softened word choices, no "but they also..." \
+(in any language: "maybe", "a bit", "it seems", "somewhat"), no euphemisms, no softened word choices, no "but they also..." \
 padding, no flattery, no advice, no generic statements that would fit any chat. If something is one-sided, cold, \
 manipulative, needy or fake, say exactly that.
 - Cold and neutral, like a report: plain factual words, no moralising, no sympathy, no emotional or loaded language beyond what \
@@ -476,7 +476,7 @@ def ask_prompt(report: dict, msgs: List[Msg], me: Optional[str]) -> str:
     known = group_context(report)
     known = '\n' + known if known else ''
     return f'''You help {me_name} understand their Telegram {'private chat' if report['private'] else 'group chat'} \
-"{report['title']}". Today is {datetime.now().astimezone():%A %d %B %Y} (Singapore time). "Me", "I" or "我" in a \
+"{report['title']}". Today is {datetime.now().astimezone():%A %d %B %Y} (Singapore time). "Me" or "I" (in any language) in a \
 question means {me_name}.
 
 Exact statistics:
