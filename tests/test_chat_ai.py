@@ -66,10 +66,11 @@ class InsightHelpersTest(unittest.TestCase):
     def test_prompt_and_stats(self):
         r = analysis.analyse(chat(), True)
         r.update(title='Alice', me='ewen')
-        prompt = ai.insight_prompt(r, 'ewen', 'zh')
-        self.assertIn('The chat owner is Ewen', prompt)
-        self.assertIn('简体中文', prompt)
-        self.assertIn('"from": "Ewen", "to": "<other person>"', prompt)
+        prompt = ai.insight_prompt(r, 'zh')
+        self.assertIn('third person', prompt)
+        self.assertNotIn('Ewen', prompt)  # neutral: nobody is the client
+        self.assertIn('Simplified Chinese', prompt)
+        self.assertIn('both directions between the two people', prompt)
         self.assertIn('Ewen (me): 3 messages', ai.stats_brief(r, 'ewen'))
 
 
@@ -117,15 +118,11 @@ class PersonAnalysisTest(unittest.TestCase):
         self.assertEqual(text.count('unrelated'), 1)  # only the reply right after her, not the rest of the chat
 
     def test_person_prompt(self):
-        other = ai.person_prompt(self.report, 'ewen', 'alice', 'en')
-        self.assertIn('Analyse ONE person in depth: Alice', other)
-        self.assertIn('"interest"', other)
-        self.assertIn('advice for Ewen on dealing with Alice', other)
-        mine = ai.person_prompt(self.report, 'ewen', 'ewen', 'zh')
-        self.assertIn('honest mirror', mine)
-        self.assertIn('"blind_spots"', mine)
-        self.assertNotIn('"interest"', mine)
-        self.assertIn('简体中文', mine)
+        p = ai.person_prompt(self.report, 'alice', 'zh')
+        self.assertIn('Analyse ONE person in depth: Alice', p)
+        self.assertIn('both directions between Alice and the other person', p)  # how they feel about her too
+        self.assertNotIn('advice', p.split('Reply with ONLY')[1])
+        self.assertIn('Simplified Chinese', p)
 
 
 if __name__ == '__main__':

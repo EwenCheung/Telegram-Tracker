@@ -295,6 +295,23 @@
   .pick-row .sub { display: block; font-size: 12px; color: var(--text-secondary); }
   .pick-row .state { margin-left: auto; font-size: 12px; color: var(--text-secondary); text-align: right; }
   .pick-row.busy { cursor: default; opacity: .65; }
+  .ai-sections { display: grid; gap: 16px; }
+  .ai-sec { scroll-margin-top: 12px; }
+  .ai-sec > summary {
+    display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 12px 16px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); margin-bottom: 12px;
+  }
+  .ai-sec > summary::-webkit-details-marker { display: none; }
+  .ai-sec > summary::before { content: '▾'; color: var(--text-secondary); transition: transform .15s; }
+  .ai-sec:not([open]) > summary::before { transform: rotate(-90deg); }
+  .ai-sec > summary .who { min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .ai-sec > summary .name { font-size: 17px; font-weight: 700; }
+  .ai-sec > summary .role { font-size: 13px; color: var(--text-secondary); }
+  .ai-sec > summary .state { margin-left: auto; font-size: 12px; white-space: nowrap; color: var(--text-secondary); }
+  .ai-sec[data-state="done"] > summary .state { color: var(--good); }
+  .ai-sec[data-state="running"] > summary .state { color: var(--series-1); font-weight: 600; }
+  .ai-sec:not([open]) > summary { margin-bottom: 0; }
+  .sec-status:not(:empty) { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); margin-bottom: 12px; }
   .wait-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
   .wait-row p { margin: 0; }
   ul.quotes { margin: 0; padding-left: 18px; }
@@ -548,13 +565,13 @@
             <p class="muted">The AI reads the messages and the exact statistics, then tells you how things really are - bluntly, and with evidence for every judgement.</p>
             <ul class="checks">
               <li id="ai-empty-group">The whole chat: patterns, interest, flags, advice</li>
-              <li>Single people: personality, how they treat you, quotes</li>
-              <li>Tick several at once - they queue and run one by one</li>
-              <li>Everything is kept - switch between them here</li>
+              <li>Single people: personality, quotes, how they and others feel about each other</li>
+              <li>Neutral and blunt - written by an outside observer, nobody's side</li>
+              <li>Tick several at once - they queue, run one by one, and each gets its own section</li>
             </ul>
             <button class="action primary" id="ai-start" type="button">Choose what to analyse</button>
           </div>
-          <div class="ai-list" id="ai-list" role="group" aria-label="Saved and queued AI analyses - pick one to view it"></div>
+          <div class="ai-list" id="ai-list" role="group" aria-label="Summary - jump to a section"></div>
         </section>
 
         <section class="card" id="ai-picker" hidden aria-labelledby="ai-picker-title">
@@ -563,7 +580,6 @@
             <button class="action" id="ai-picker-close" type="button" aria-label="Close">✕</button>
           </div>
           <div class="controls">
-            <label>You are<select id="me" aria-label="Which person are you"></select></label>
             <label>Language<select id="lang"><option value="en">English</option><option value="zh">中文</option></select></label>
           </div>
           <div class="pick-tools">
@@ -577,17 +593,7 @@
           </div>
         </section>
 
-        <div id="ai-pane">
-          <section class="card" id="ai-wait" hidden>
-            <div class="wait-row"><p><b>⏳ <span id="ai-wait-text"></span></b><br><span class="small muted">It starts when the analyses before it finish. You can leave this page.</span></p>
-              <button class="action" id="ai-cancel" type="button">Cancel</button></div>
-          </section>
-          <section class="card" id="ai-progress" hidden>
-            <div id="ai-job"></div>
-            <p class="small muted" style="margin:12px 0 0">Models that think first (like Qwen) can take several minutes. It runs on the server: switch tabs, close the page, or open it on another device - the progress is the same everywhere.</p>
-          </section>
-          <div id="ai-body"></div>
-        </div>
+        <div id="ai-body" class="ai-sections"></div>
       </div>
     </div>
 
@@ -1051,8 +1057,9 @@
     try { return localStorage.getItem('lang'); } catch (e) { return null; }
   }
 
-  // ---- AI analysis: the whole chat ("group") and single people, queued on the server, all kept ----
-  let aiSel = 'group', aiFor = null, aiRowsSig = '', paneSig = '';
+  // ---- AI analysis: the whole chat ("group") and single people - neutral, queued on the server, all kept, one section each ----
+  let aiFor = null, aiRowsSig = '';
+  const secSig = {};  // per section: only re-rendered when its analysis changes
   const picked = new Set();
   const groupLabel = (r) => (r.private ? 'Relationship' : 'Whole group');
   const jobKey = (r, t) => `insight:${r.id}:${t === 'group' ? 'group' : 'person:' + t}`;
@@ -1076,56 +1083,36 @@
     $('insight-unavailable').hidden = !why;
     $('insight-ready').hidden = !!why;
     if (why) { showUnavailable($('insight-unavailable'), why); return; }
-    if (aiFor !== r.id) {  // another report: start on its group view, picker closed
-      if (aiFor !== null) aiSel = 'group';
-      aiFor = r.id;
-      $('ai-picker').hidden = true;
-    }
-    if (aiSel !== 'group' && !r.members.some((m) => m.id === aiSel)) aiSel = 'group';
-
-    const me = $('me');
-    me.replaceChildren();
-    if (!r.me) {
-      const o = el('option', '', 'Choose…');
-      o.value = ''; o.disabled = true;
-      me.append(o);
-    }
-    for (const m of r.members) {
-      const o = el('option', '', m.name);
-      o.value = m.id;
-      me.append(o);
-    }
-    me.value = r.me || '';
+    if (aiFor !== r.id) { aiFor = r.id; $('ai-picker').hidden = true; $('ai-body').replaceChildren(); }
     $('lang').value = (r.insight && r.insight.language) || storedLang() || (prefersChinese() ? 'zh' : 'en');
-    $('ai-empty-group').textContent = r.private ? 'The relationship: patterns, interest on both sides, flags, advice'
-      : 'The whole group: dynamics, who matters, flags, advice';
+    $('ai-empty-group').textContent = r.private ? 'The relationship: patterns, how each feels about the other, flags'
+      : 'The whole group: dynamics, who matters, who feels what about whom, flags';
     $('insight-note').textContent = `Runs on the server one at a time - ${groupLabel(r).toLowerCase()} first, then people by activity. Each one sends about 36,000 characters to your AI provider (${r.ai.model || 'not set'}) and takes 15 seconds to several minutes.`;
-    aiRowsSig = paneSig = '';
+    aiRowsSig = '';
+    for (const k in secSig) delete secSig[k];  // same chat reloaded: re-render contents, keep sections open/closed as they were
     $('pick-list').dataset.for = '';
     drawAI();
   }
 
-  // Called on every poll: cheap updates; the result itself is only re-rendered when it changes
+  // Called on every poll: cheap updates; a section's result is only re-rendered when it changes
   function drawAI() {
     const r = current;
     if (!r || unavailable(r)) return;
     const targets = aiTargets(r);
     const any = targets.length > 1 || r.insight || activeJob(r, 'group');
     $('ai-empty').hidden = !!any;
-    $('ai-list').hidden = $('ai-pane').hidden = $('ai-open-picker').hidden = $('ai-delete-all').hidden = !any;
-    const sig = [r.id, aiSel, ...targets.map((t) => t + ':' + ((aiData(r, t) || {}).created || ''))].join('|');
+    $('ai-list').hidden = $('ai-body').hidden = $('ai-open-picker').hidden = $('ai-delete-all').hidden = !any;
+    const sig = [r.id, ...targets.map((t) => t + ':' + ((aiData(r, t) || {}).created || ''))].join('|');
     if (sig !== aiRowsSig) {
       aiRowsSig = sig;
       $('ai-list').replaceChildren(...targets.map((t) => {
         const d = aiData(r, t) || {}, b = el('button', 'ai-row'), who = el('span', 'who');
         b.type = 'button';
         b.dataset.target = t;
-        b.setAttribute('aria-pressed', String(t === aiSel));
         const role = t === 'group' ? (d.relationship || {}).label : d.role;
-        who.append(el('span', 'name', targetName(r, t) + (t !== 'group' && t === r.me ? ' (you)' : '')),
-          el('span', 'role', role ? txt(role) : t === 'group' ? 'the whole chat' : ''));
+        who.append(el('span', 'name', targetName(r, t)), el('span', 'role', role ? txt(role) : t === 'group' ? 'the whole chat' : ''));
         b.append(who, el('span', 'line', txt(d.headline)), el('span', 'state'));
-        b.addEventListener('click', () => select(t));
+        b.addEventListener('click', () => jumpTo(t));
         return b;
       }));
     }
@@ -1134,27 +1121,54 @@
       b.dataset.state = state;
       b.querySelector('.state').textContent = label;
     }
-    drawPane();
+    if (any) drawSections(r, targets);
     if (!$('ai-picker').hidden) drawPicker();
   }
 
-  function select(t) {
-    aiSel = t;
-    remember(current.id);
-    drawAI();
-    if (innerWidth < 700) $('ai-pane').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const sectionOf = (t) => [...$('ai-body').children].find((s) => s.dataset.target === t);
+  function jumpTo(t) {
+    const s = sectionOf(t);
+    if (!s) return;
+    s.open = true;
+    s.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
-  function drawPane() {
-    const r = current, t = aiSel, j = activeJob(r, t), d = aiData(r, t);
-    $('ai-wait').hidden = !(j && j.queued);
-    if (j && j.queued) $('ai-wait-text').textContent = `${targetName(r, t)} is waiting - ${ordinal(j.position || 1)} in line`;
-    $('ai-progress').hidden = !(j && !j.queued);
-    if (j && !j.queued) drawJob($('ai-job'), j, INSIGHT_STEPS, 'Analysing ' + targetName(r, t));
-    const sig = [r.id, t, !!j, d ? d.created : '', JSON.stringify(t === 'group' ? r.group_notes || [] : '')].join('|');
-    if (sig === paneSig) return;
-    paneSig = sig;
+  function drawSections(r, targets) {
     const body = $('ai-body');
+    targets.forEach((t, i) => {
+      let s = sectionOf(t);
+      if (!s) {
+        s = el('details', 'ai-sec');
+        s.open = true;
+        s.dataset.target = t;
+        const head = el('summary'), who = el('span', 'who');
+        who.append(el('span', 'name'), el('span', 'role'));
+        head.append(who, el('span', 'state'));
+        s.append(head, el('div', 'sec-status'), el('div', 'sec-body'));
+        delete secSig[t];
+      }
+      if (body.children[i] !== s) body.insertBefore(s, body.children[i] || null);
+      drawSection(r, t, s);
+    });
+    for (const s of [...body.children]) if (!targets.includes(s.dataset.target)) { delete secSig[s.dataset.target]; s.remove(); }
+  }
+
+  function drawSection(r, t, s) {
+    const j = activeJob(r, t), d = aiData(r, t), [state, label] = statusOf(r, t);
+    const role = d ? (t === 'group' ? (d.relationship || {}).label : d.role) : '';
+    s.dataset.state = state;
+    s.querySelector('summary .name').textContent = targetName(r, t);
+    s.querySelector('summary .role').textContent = role ? txt(role) : '';
+    s.querySelector('summary .state').textContent = label;
+    const box = s.querySelector('.sec-status'), mode = j ? (j.queued ? 'wait' : 'run') : '';
+    if (box.dataset.mode !== mode) { box.dataset.mode = mode; box.replaceChildren(...(mode === 'wait' ? [waitRow(r, t)] : [])); }
+    if (mode === 'wait') box.querySelector('.wait-text').textContent = `Waiting - ${ordinal(j.position || 1)} in line`;
+    if (mode === 'run') drawJob(box, j, INSIGHT_STEPS, 'Analysing ' + targetName(r, t));
+
+    const sig = [!!j, d ? d.created : '', JSON.stringify(t === 'group' ? r.group_notes || [] : '')].join('|');
+    if (secSig[t] === sig) return;
+    secSig[t] = sig;
+    const body = s.querySelector('.sec-body');
     body.replaceChildren();
     if (d) {
       body.append(resultBar(r, t, d));
@@ -1165,7 +1179,7 @@
       go.style.marginTop = '12px';
       go.addEventListener('click', () => queueAI([t]));
       c.append(el('h3', '', t === 'group' ? `No ${groupLabel(r).toLowerCase()} analysis yet` : `${targetName(r, t)} hasn't been analysed yet`),
-        el('p', '', t === 'group' ? 'A read of the whole chat. It also uses what the analyses of single people found.' : 'A deep read of this one person, from your point of view.'), go);
+        el('p', '', t === 'group' ? 'A read of the whole chat. It also uses what the analyses of single people found.' : 'A deep, neutral read of this one person.'), go);
       body.append(c);
     }
     const notes = t === 'group' ? r.group_notes || [] : [];
@@ -1175,6 +1189,22 @@
       c.lastChild.style.marginTop = '10px';
       body.append(c);
     }
+  }
+
+  function waitRow(r, t) {
+    const row = el('div', 'wait-row'), p = el('p'), b = el('b'), cancel = el('button', 'action', 'Cancel');
+    b.append('⏳ ', el('span', 'wait-text'));
+    p.append(b, el('br'), el('span', 'small muted', 'It starts when the analyses before it finish. You can leave this page.'));
+    cancel.type = 'button';
+    cancel.addEventListener('click', async () => {
+      cancel.disabled = true;
+      try { await getJSON('/chat-analysis/api/jobs?key=' + encodeURIComponent(jobKey(r, t)), { method: 'DELETE' }); }
+      catch (e) { status('Could not cancel: ' + e.message, true); }
+      cancel.disabled = false;
+      poll();
+    });
+    row.append(p, cancel);
+    return row;
   }
 
   function resultBar(r, t, d) {
@@ -1193,7 +1223,8 @@
       catch (e) { status('Could not remove: ' + e.message, true); }
       open(r.id);
     }, 'danger');
-    bar.append(el('span', 'muted', `Generated ${fmtDateTime(d.created)} · ${d.model} · from ${nameOf(r, d.me) || 'your'}'s point of view`), tools);
+    bar.append(el('span', 'muted', `Generated ${fmtDateTime(d.created)} · ${d.model}` +
+      (d.me ? ` · older analysis from ${nameOf(r, d.me) || 'your'}'s point of view - regenerate for a neutral one` : '')), tools);
     return bar;
   }
 
@@ -1217,8 +1248,8 @@
         box.value = t;
         box.addEventListener('change', () => { if (box.checked) picked.add(t); else picked.delete(t); drawPicker(); });
         const m = r.members.find((x) => x.id === t);
-        who.append(el('span', 'name', targetName(r, t) + (t === r.me ? ' (you)' : '')),
-          el('span', 'sub', t === 'group' ? (r.private ? 'the two of you - the whole chat' : 'the whole chat') : `${pct(m.share)} of messages`));
+        who.append(el('span', 'name', targetName(r, t)),
+          el('span', 'sub', t === 'group' ? (r.private ? 'the relationship - the whole chat' : 'the whole chat') : `${pct(m.share)} of messages`));
         row.append(box, who, el('span', 'state'));
         return row;
       }));
@@ -1232,8 +1263,8 @@
       row.querySelector('.state').textContent = state === 'done' ? (picked.has(t) ? '✓ done - will redo' : '✓ done') : state === 'none' ? '' : label;
     }
     const n = picked.size;
-    $('generate').disabled = !n || !$('me').value;
-    $('generate').textContent = !$('me').value ? 'Choose who you are first' : n ? `Analyse ${n} ${n === 1 ? 'item' : 'items'}` : 'Tick what to analyse';
+    $('generate').disabled = !n;
+    $('generate').textContent = n ? `Analyse ${n} ${n === 1 ? 'item' : 'items'}` : 'Tick what to analyse';
   }
   $('pick-top').addEventListener('click', () => {
     const r = current;
@@ -1251,7 +1282,6 @@
     open(r.id);
   });
   $('ai-start').addEventListener('click', () => openAIPicker(['group']));
-  $('me').addEventListener('change', drawPicker);
   $('lang').addEventListener('change', () => { try { localStorage.setItem('lang', $('lang').value); } catch (e) {} });
   $('ai-cta-go').addEventListener('click', () => { setView('insight'); openAIPicker(current && !current.insight ? ['group'] : []); });
   $('generate').addEventListener('click', async () => {
@@ -1260,31 +1290,22 @@
     if (await queueAI(order)) $('ai-picker').hidden = true;
     drawPicker();
   });
-  $('ai-cancel').addEventListener('click', async () => {
-    $('ai-cancel').disabled = true;
-    try { await getJSON('/chat-analysis/api/jobs?key=' + encodeURIComponent(jobKey(current, aiSel)), { method: 'DELETE' }); }
-    catch (e) { status('Could not cancel: ' + e.message, true); }
-    $('ai-cancel').disabled = false;
-    poll();
-  });
-
   async function queueAI(targets) {
     const r = current;
     if (!r || !targets.length) return false;
-    if (!$('me').value) { openAIPicker(targets); return false; }
     status('');
     let ok = false;
     try {
-      const res = await postJSON('/chat-analysis/api/insight', { id: r.id, me: $('me').value, language: $('lang').value, targets });
+      const res = await postJSON('/chat-analysis/api/insight', { id: r.id, language: $('lang').value, targets });
       if (res.error) throw new Error(res.error);
       const errs = Object.entries(res.errors || {});
       if (errs.length) status(errs.map(([t, e]) => `${targetName(r, t)}: ${e}`).join(' · '), true);
-      r.me = $('me').value;
-      if (res.queued.length) { ok = true; if (!res.queued.includes(aiSel)) aiSel = res.queued[0]; remember(r.id); }
+      ok = res.queued.length > 0;
     } catch (e) {
       status('AI analysis: ' + e.message, true);
     }
     await poll();
+    if (ok) jumpTo(targets.find((t) => activeJob(r, t)) || targets[0]);
     return ok;
   }
 
@@ -1301,14 +1322,14 @@
   }
   function para(text) { return el('p', '', text); }
 
-  function interestGrid(items, meName) {
+  function interestGrid(items) {
     const grid = el('div', 'grid-auto');
     for (const it of items) {
       const score = Math.max(0, Math.min(100, Number(it.score) || 0));
       const head = el('div', 'meter-head');
       const sc = el('span', 'score', String(score));
       sc.append(el('small', '', '/100'));
-      head.append(el('span', 'who', `${txt(it.from)} → ${txt(it.to)}`), sc);
+      head.append(el('span', 'who', txt(it.verdict)), sc);
       const meter = el('div', 'meter'), fill = el('i');
       fill.style.width = score + '%';
       meter.append(fill);
@@ -1316,8 +1337,7 @@
       meter.setAttribute('aria-label', `${score} out of 100`);
       const scale = el('div', 'scale-labels');
       scale.append(el('span', '', 'Not interested'), el('span', '', 'Neutral'), el('span', '', 'Very interested'));
-      grid.append(section(txt(it.to) === meName ? 'How they feel about you' : txt(it.from) === meName ? 'How you feel about them' : 'Interest',
-        head, meter, scale, el('div', 'verdict', txt(it.verdict)), list(arr(it.evidence), 'evidence')));
+      grid.append(section(`How ${txt(it.from)} feels about ${txt(it.to)}`, head, meter, scale, list(arr(it.evidence), 'evidence')));
     }
     return grid;
   }
@@ -1354,8 +1374,12 @@
     return c;
   }
 
+  function bottomLine(box, d) {  // new analyses: a blunt verdict; older ones had advice
+    if (d.verdict) { const c = section('Bottom line', el('p', 'headline', txt(d.verdict))); c.classList.add('advice'); box.append(c); }
+    if (arr(d.advice).length) box.append(adviceCard('Advice', arr(d.advice)));
+  }
+
   function renderInsight(box, ins, r) {
-    const meName = nameOf(r, ins.me) || 'you';
     const rel = ins.relationship || {};
     const chips = el('div', 'chips meta');
     if (rel.label) chips.append(el('span', 'chip strong', txt(rel.label)));
@@ -1364,7 +1388,7 @@
     if (rel.description) verdict.append(para(txt(rel.description)));
     box.append(verdict);
 
-    if (Array.isArray(ins.interest) && ins.interest.length) box.append(interestGrid(ins.interest, meName));
+    if (Array.isArray(ins.interest) && ins.interest.length) box.append(interestGrid(ins.interest));
 
     const comm = ins.communication || {};
     const two = el('div', 'grid-auto');
@@ -1376,7 +1400,7 @@
     if (people.length) {
       const grid = el('div', 'grid-auto');
       for (const p of people) {
-        const c = traitsCard(txt(p.name) + (txt(p.name) === meName ? ' (you)' : ''), p, txt(p.role));
+        const c = traitsCard(txt(p.name), p, txt(p.role));
         if (p.style) c.append(el('p', 'small muted', 'Style: ' + txt(p.style)));
         grid.append(c);
       }
@@ -1387,30 +1411,29 @@
     if (ins.conflicts) more.append(section('Conflicts', para(txt(ins.conflicts))));
     if (ins.trajectory) more.append(section('How it changed', para(txt(ins.trajectory))));
     if (more.children.length) box.append(more);
-    if (arr(ins.advice).length) box.append(adviceCard('Advice for you', arr(ins.advice)));
+    bottomLine(box, ins);
     if (ins.confidence_reason) box.append(section('How sure is this?', para(txt(ins.confidence_reason))));
   }
 
   function renderPerson(box, p, r, pid) {
-    const name = nameOf(r, pid) || 'They', meName = nameOf(r, p.me) || 'you', self = pid === p.me;
+    const name = nameOf(r, pid) || 'They';
     const chips = el('div', 'chips meta');
     if (p.role) chips.append(el('span', 'chip strong', txt(p.role)));
-    if (self) chips.append(el('span', 'chip', 'This is you'));
     if (p.confidence) chips.append(el('span', 'chip', `Confidence: ${txt(p.confidence)}`));
     const verdict = section('', chips, el('p', 'headline', txt(p.headline)));
     if (p.style) verdict.append(para(txt(p.style)));
     box.append(verdict);
 
-    if (Array.isArray(p.interest) && p.interest.length) box.append(interestGrid(p.interest, meName));
+    if (Array.isArray(p.interest) && p.interest.length) box.append(interestGrid(p.interest));
     const grid = el('div', 'grid-auto');
     grid.append(traitsCard('Personality', p));
-    if (arr(p.topics).length) grid.append(section('What ' + (self ? 'you talk' : 'they talk') + ' about', list(arr(p.topics))));
+    if (arr(p.topics).length) grid.append(section(`What ${name} talks about`, list(arr(p.topics))));
     box.append(grid);
-    if (arr(p.quotes).length) box.append(section('In ' + (self ? 'your' : 'their') + ' own words', list(arr(p.quotes), 'quotes')));
+    if (arr(p.quotes).length) box.append(section(`In ${name}'s own words`, list(arr(p.quotes), 'quotes')));
     if (p.green_flags || p.red_flags) box.append(flagsGrid(p.green_flags, p.red_flags));
-    if (arr(p.blind_spots).length) box.append(section('Blind spots - how others may see you', list(arr(p.blind_spots))));
-    if (p.trajectory) box.append(section('How ' + (self ? 'you' : 'they') + ' changed', para(txt(p.trajectory))));
-    if (arr(p.advice).length) box.append(adviceCard(self ? 'How to improve' : `Dealing with ${name}`, arr(p.advice)));
+    if (arr(p.blind_spots).length) box.append(section('Blind spots', list(arr(p.blind_spots))));
+    if (p.trajectory) box.append(section(`How ${name} changed`, para(txt(p.trajectory))));
+    bottomLine(box, p);
     if (p.confidence_reason) box.append(section('How sure is this?', para(txt(p.confidence_reason))));
   }
 
@@ -1427,7 +1450,8 @@
     if (p.red_flags) out.push('', 'Red flags', ...arr(p.red_flags).map((x) => '- ' + x));
     if (arr(p.blind_spots).length) out.push('', 'Blind spots', ...arr(p.blind_spots).map((x) => '- ' + x));
     if (p.trajectory) out.push('', 'How it changed', txt(p.trajectory));
-    out.push('', 'Advice', ...arr(p.advice).map((x, i) => `${i + 1}. ${x}`));
+    if (p.verdict) out.push('', 'Bottom line', txt(p.verdict));
+    if (arr(p.advice).length) out.push('', 'Advice', ...arr(p.advice).map((x, i) => `${i + 1}. ${x}`));
     if (p.confidence) out.push('', `Confidence: ${txt(p.confidence)} - ${txt(p.confidence_reason)}`);
     return out.join('\n');
   }
@@ -1447,7 +1471,8 @@
     out.push('', 'Green flags', ...arr(ins.green_flags).map((x) => '- ' + x), '', 'Red flags', ...arr(ins.red_flags).map((x) => '- ' + x));
     if (ins.conflicts) out.push('', 'Conflicts', txt(ins.conflicts));
     if (ins.trajectory) out.push('', 'How it changed', txt(ins.trajectory));
-    out.push('', 'Advice', ...arr(ins.advice).map((x, i) => `${i + 1}. ${x}`));
+    if (ins.verdict) out.push('', 'Bottom line', txt(ins.verdict));
+    if (arr(ins.advice).length) out.push('', 'Advice', ...arr(ins.advice).map((x, i) => `${i + 1}. ${x}`));
     if (ins.confidence) out.push('', `Confidence: ${txt(ins.confidence)} - ${txt(ins.confidence_reason)}`);
     return out.join('\n');
   }
@@ -1716,8 +1741,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
   function remember(id) {
-    const q = id ? '?id=' + encodeURIComponent(id) + (view !== 'stats' ? '&view=' + view : '') +
-      (view === 'insight' && aiSel !== 'group' ? '&who=' + encodeURIComponent(aiSel) : '') : '';
+    const q = id ? '?id=' + encodeURIComponent(id) + (view !== 'stats' ? '&view=' + view : '') : '';
     history.replaceState(null, '', location.pathname + q);
     try { if (window.top !== window) parent.history.replaceState(null, '', '#' + location.pathname + q); } catch (e) {}
   }
@@ -1873,7 +1897,6 @@
 
   const params = new URLSearchParams(location.search);
   view = VIEWS.includes(params.get('view')) ? params.get('view') : 'stats';
-  aiSel = params.get('who') || 'group';
   loadList(params.get('id'));
   poll();
 </script>

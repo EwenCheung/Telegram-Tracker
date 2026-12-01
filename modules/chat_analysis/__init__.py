@@ -233,7 +233,7 @@ class ChatAnalysis:
         loop = asyncio.get_running_loop()
         report = await loop.run_in_executor(None, analysis.analyse, msgs, private)
         report.update(title=title, source=source, capped=capped)
-        report['me'] = me or guess_me(report)  # whose point of view the AI takes; changeable on the dashboard
+        report['me'] = me or guess_me(report)  # who "I" is in Ask AI questions (AI analyses are neutral)
         await update('Saving', 0.95)
         packed = await loop.run_in_executor(None, sources.pack, sorted(msgs, key=lambda m: m.time))
         self.save(key, title, source, report, packed)
@@ -338,11 +338,11 @@ class ChatAnalysis:
         return request, key, report, msgs, me
 
     def api_insight(self, query: dict, body: bytes):
-        """Queue AI analyses: body {id, me, language, targets: ['group', '<member id>', ...]}. Each target is its own
+        """Queue AI analyses (neutral, third person): body {id, language, targets: ['group', '<member id>', ...]}. Each target is its own
         job (blocked only if that same one is already queued or running); they run one at a time, in order.
         Returns {'queued': [targets], 'errors': {target: why}}."""
         try:
-            request, key, report, msgs, me = self._ai_inputs(body)
+            request, key, report, msgs, _ = self._ai_inputs(body)
         except ValueError as e:
             return {'error': str(e)}
         language = request.get('language') if request.get('language') in ai.LANGUAGES else 'en'
@@ -354,7 +354,7 @@ class ChatAnalysis:
                 errors[target] = 'Not a member of this chat'
                 continue
             error = self._job(f'insight:{key}:' + (target if target == 'group' else 'person:' + target),
-                              f'{key}:{target}:{language}:{me}', self._insight_work(key, target, msgs, me, language),
+                              f'{key}:{target}:{language}', self._insight_work(key, target, msgs, language),
                               queue=self._ai_turn)
             if error:
                 errors[target] = error
@@ -362,7 +362,7 @@ class ChatAnalysis:
                 queued.append(target)
         return {'queued': queued, 'errors': errors}
 
-    def _insight_work(self, key: str, target: str, msgs, me, language: str):
+    def _insight_work(self, key: str, target: str, msgs, language: str):
         person = None if target == 'group' else target
 
         async def work(update):
@@ -370,12 +370,12 @@ class ChatAnalysis:
             if report is None:
                 raise ValueError('The report was deleted')
             await update('Reading the messages', 0.05, title=report['title'])
-            async for event in ai.insight_stream(report, msgs, me, language, person):
+            async for event in ai.insight_stream(report, msgs, language, person):
                 if event['type'] == 'progress':
                     await update(*insight_step(event))
                 elif event['type'] == 'insight':
                     await update('Saving', 0.98)
-                    self._save_insight(key, person, {**event['insight'], 'language': language, 'me': me,
+                    self._save_insight(key, person, {**event['insight'], 'language': language,
                                                      'model': ai.model(),
                                                      'created': datetime.now().astimezone().isoformat()})
             return key
